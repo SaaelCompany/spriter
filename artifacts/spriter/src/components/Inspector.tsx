@@ -1,18 +1,24 @@
 import { getBoneLocal } from "../engine/bones";
 import { useActiveAnimation, useStore } from "../store";
+import { CameraPanel } from "./CameraPanel";
 
 export function Inspector() {
   const { state, dispatch } = useStore();
   const anim = useActiveAnimation();
   const sel = state.selection;
 
-  if (!sel) {
+  if (!sel || sel.kind === "camera") {
     return (
       <aside className="panel inspector">
-        <div className="panel-head">
-          <h2>Инспектор</h2>
-        </div>
-        <p className="muted pad">Выберите кость или спрайт</p>
+        {!sel && (
+          <>
+            <div className="panel-head">
+              <h2>Инспектор</h2>
+            </div>
+            <p className="muted pad">Выберите кость, спрайт или камеру</p>
+          </>
+        )}
+        <CameraPanel />
         <AnimSettings />
       </aside>
     );
@@ -101,6 +107,16 @@ export function Inspector() {
             }
           />
         </label>
+        <div className="panel-section">
+          <button
+            className="chip"
+            onClick={() =>
+              dispatch({ type: "SELECT", selection: { kind: "camera" } })
+            }
+          >
+            Открыть камеру
+          </button>
+        </div>
         <AnimSettings />
       </aside>
     );
@@ -243,6 +259,16 @@ export function Inspector() {
         />
         Видимый
       </label>
+      <div className="panel-section">
+        <button
+          className="chip"
+          onClick={() =>
+            dispatch({ type: "SELECT", selection: { kind: "camera" } })
+          }
+        >
+          Открыть камеру
+        </button>
+      </div>
       <AnimSettings />
     </aside>
   );

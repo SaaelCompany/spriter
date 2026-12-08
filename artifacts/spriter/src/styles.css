@@ -354,6 +354,14 @@ button {
   pointer-events: none;
 }
 
+.camera-panel .panel-head.tight {
+  padding-bottom: 4px;
+}
+
+.camera-panel .panel-head.tight h2 {
+  font-size: 0.9rem;
+}
+
 .panel-head h2 {
   margin: 0;
   font-family: var(--display);

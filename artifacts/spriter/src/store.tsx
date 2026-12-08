@@ -9,6 +9,12 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ASPECT_PRESETS,
+  cameraKeyFromPose,
+  resolveCameraPose,
+  upsertCameraKey,
+} from "./engine/camera";
+import {
   bakeComposition,
   compositionDuration,
   getActiveComposition,
@@ -22,6 +28,8 @@ import type {
   Animation,
   Bone,
   BoneKeyframe,
+  Camera,
+  CameraPose,
   Composition,
   CurveType,
   EditMode,
@@ -35,7 +43,7 @@ import type {
   Transform,
 } from "./types";
 
-const STORAGE_KEY = "bonetoon-project-v4";
+const STORAGE_KEY = "bonetoon-project-v5";
 
 export type EditorState = {
   project: Project;
@@ -51,6 +59,7 @@ export type EditorState = {
   showGrid: boolean;
   showBones: boolean;
   showCamera: boolean;
+  cameraCrop: boolean;
   snap: boolean;
   zoom: number;
   panX: number;
@@ -71,7 +80,21 @@ type Action =
   | { type: "SET_LEFT_TAB"; tab: LeftTab }
   | { type: "SET_TIME"; time: number }
   | { type: "SET_PLAYING"; playing: boolean }
-  | { type: "TOGGLE"; key: "autoKey" | "onionSkin" | "showGrid" | "showBones" | "showCamera" | "snap" }
+  | {
+      type: "TOGGLE";
+      key:
+        | "autoKey"
+        | "onionSkin"
+        | "showGrid"
+        | "showBones"
+        | "showCamera"
+        | "cameraCrop"
+        | "snap";
+    }
+  | { type: "UPDATE_CAMERA"; patch: Partial<Camera>; recordHistory?: boolean }
+  | { type: "SET_CAMERA_POSE"; pose: Partial<CameraPose>; recordHistory?: boolean }
+  | { type: "INSERT_CAMERA_KEY" }
+  | { type: "SET_ASPECT"; aspect: string }
   | { type: "SET_VIEW"; zoom?: number; panX?: number; panY?: number }
   | {
       type: "UPDATE_BONE";
@@ -196,6 +219,7 @@ function initialState(): EditorState {
     showGrid: true,
     showBones: true,
     showCamera: true,
+    cameraCrop: true,
     snap: false,
     zoom: 1,
     panX: 0,
@@ -288,6 +312,7 @@ function reducer(state: EditorState, action: Action): EditorState {
         loop: true,
         boneTracks: {},
         spriteTracks: {},
+        cameraTrack: [],
       };
       return {
         ...state,
@@ -497,6 +522,7 @@ function reducer(state: EditorState, action: Action): EditorState {
           selection: null,
         };
       }
+      if (state.selection.kind !== "sprite") return state;
       const sid = state.selection.id;
       return {
         ...state,
@@ -516,7 +542,8 @@ function reducer(state: EditorState, action: Action): EditorState {
     case "INSERT_BONE_KEY": {
       if (state.playMode === "composition") return state;
       if (state.selection?.kind !== "bone") return state;
-      const bone = state.project.bones.find((b) => b.id === state.selection!.id);
+      const boneId = state.selection.id;
+      const bone = state.project.bones.find((b) => b.id === boneId);
       if (!bone) return state;
       const anim = activeAnim(state.project);
       const transform = sampleBoneTrack(
@@ -809,6 +836,107 @@ function reducer(state: EditorState, action: Action): EditorState {
         },
         time: 0,
         playing: false,
+      };
+    }
+    case "UPDATE_CAMERA": {
+      const hist = action.recordHistory === false ? {} : pushPast(state);
+      return {
+        ...state,
+        ...hist,
+        project: {
+          ...state.project,
+          camera: { ...state.project.camera, ...action.patch },
+        },
+      };
+    }
+    case "SET_CAMERA_POSE": {
+      if (state.playMode === "composition") return state;
+      const hist = action.recordHistory === false ? {} : pushPast(state);
+      if (state.mode === "setup") {
+        return {
+          ...state,
+          ...hist,
+          project: {
+            ...state.project,
+            camera: { ...state.project.camera, ...action.pose },
+          },
+        };
+      }
+      const anim = activeAnim(state.project);
+      const current = resolveCameraPose(
+        state.project,
+        anim,
+        state.time,
+        true,
+      );
+      const next = { ...current, ...action.pose };
+      if (state.autoKey) {
+        const keys = upsertCameraKey(
+          anim.cameraTrack ?? [],
+          cameraKeyFromPose(state.time, next, state.defaultCurve),
+        );
+        return {
+          ...state,
+          ...hist,
+          project: withAnim(state.project, { ...anim, cameraTrack: keys }),
+        };
+      }
+      const keys = anim.cameraTrack ?? [];
+      if (keys.some((k) => Math.abs(k.time - state.time) <= 1)) {
+        const nextKeys = upsertCameraKey(
+          keys,
+          cameraKeyFromPose(state.time, next, state.defaultCurve),
+        );
+        return {
+          ...state,
+          ...hist,
+          project: withAnim(state.project, { ...anim, cameraTrack: nextKeys }),
+        };
+      }
+      return {
+        ...state,
+        ...hist,
+        project: {
+          ...state.project,
+          camera: { ...state.project.camera, ...action.pose },
+        },
+      };
+    }
+    case "INSERT_CAMERA_KEY": {
+      if (state.playMode === "composition") return state;
+      const anim = activeAnim(state.project);
+      const pose = resolveCameraPose(
+        state.project,
+        anim,
+        state.time,
+        state.mode === "animate",
+      );
+      const keys = upsertCameraKey(
+        anim.cameraTrack ?? [],
+        cameraKeyFromPose(state.time, pose, state.defaultCurve),
+      );
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, { ...anim, cameraTrack: keys }),
+        selection: { kind: "camera" },
+      };
+    }
+    case "SET_ASPECT": {
+      const preset = ASPECT_PRESETS[action.aspect];
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          camera: {
+            ...state.project.camera,
+            aspect: action.aspect,
+            ...(preset
+              ? { width: preset.w, height: preset.h }
+              : {}),
+          },
+        },
       };
     }
     default:

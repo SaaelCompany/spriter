@@ -1,6 +1,7 @@
 import type {
   Animation,
   BoneKeyframe,
+  CameraKeyframe,
   Composition,
   Project,
   SpriteKeyframe,
@@ -92,6 +93,7 @@ export function bakeComposition(
   const duration = compositionDuration(project, composition);
   const boneTracks: Record<string, BoneKeyframe[]> = {};
   const spriteTracks: Record<string, SpriteKeyframe[]> = {};
+  const cameraTrack: CameraKeyframe[] = [];
 
   for (const w of windows) {
     for (const [boneId, keys] of Object.entries(w.animation.boneTracks)) {
@@ -102,6 +104,9 @@ export function bakeComposition(
       const shifted = keys.map((k) => ({ ...k, time: k.time + w.start }));
       spriteTracks[spriteId] = [...(spriteTracks[spriteId] ?? []), ...shifted];
     }
+    for (const k of w.animation.cameraTrack ?? []) {
+      cameraTrack.push({ ...k, time: k.time + w.start });
+    }
   }
 
   for (const id of Object.keys(boneTracks)) {
@@ -110,6 +115,7 @@ export function bakeComposition(
   for (const id of Object.keys(spriteTracks)) {
     spriteTracks[id].sort((a, b) => a.time - b.time);
   }
+  cameraTrack.sort((a, b) => a.time - b.time);
 
   const fps = windows[0]?.animation.fps ?? 24;
   return {
@@ -120,5 +126,6 @@ export function bakeComposition(
     loop: composition.loop,
     boneTracks,
     spriteTracks,
+    cameraTrack,
   };
 }

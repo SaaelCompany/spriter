@@ -28,8 +28,14 @@ export function Timeline() {
       id: string;
       name: string;
       times: number[];
-      kind: "bone" | "sprite";
+      kind: "bone" | "sprite" | "camera";
     }[] = [];
+    rows.push({
+      id: "__camera__",
+      name: "Камера",
+      times: (anim.cameraTrack ?? []).map((k) => k.time),
+      kind: "camera",
+    });
     for (const bone of state.project.bones) {
       const keys = anim.boneTracks[bone.id] ?? [];
       if (
@@ -44,11 +50,25 @@ export function Timeline() {
         });
       }
     }
-    const withKeys = rows.filter((r) => r.times.length);
-    const selected = rows.filter((r) => r.id === state.selection?.id);
+    const withKeys = rows.filter((r) => r.times.length || r.kind === "camera");
+    const selected = rows.filter(
+      (r) =>
+        (state.selection?.kind === "camera" && r.kind === "camera") ||
+        (state.selection &&
+          state.selection.kind !== "camera" &&
+          r.id === state.selection.id),
+    );
     return [
       ...selected,
-      ...withKeys.filter((r) => r.id !== state.selection?.id),
+      ...withKeys.filter(
+        (r) =>
+          !(
+            (state.selection?.kind === "camera" && r.kind === "camera") ||
+            (state.selection &&
+              state.selection.kind !== "camera" &&
+              r.id === state.selection.id)
+          ),
+      ),
     ].slice(0, 12);
   }, [anim, isComp, state.project.bones, state.selection]);
 
@@ -110,6 +130,22 @@ export function Timeline() {
         >
           <Diamond size={16} />
         </button>
+        <button
+          className="chip mini"
+          title="Ключ камеры"
+          disabled={isComp}
+          onClick={() => dispatch({ type: "INSERT_CAMERA_KEY" })}
+        >
+          Cam key
+        </button>
+        <button
+          className={`chip mini ${state.selection?.kind === "camera" ? "active" : ""}`}
+          onClick={() =>
+            dispatch({ type: "SELECT", selection: { kind: "camera" } })
+          }
+        >
+          Камера
+        </button>
         {!isComp && (
           <label className="chk">
             <input
@@ -161,12 +197,21 @@ export function Timeline() {
                 <div
                   key={t.id}
                   className={`tl-label ${
-                    state.selection?.id === t.id ? "active" : ""
+                    (t.kind === "camera" &&
+                      state.selection?.kind === "camera") ||
+                    (state.selection &&
+                      state.selection.kind !== "camera" &&
+                      state.selection.id === t.id)
+                      ? "active"
+                      : ""
                   }`}
                   onClick={() =>
                     dispatch({
                       type: "SELECT",
-                      selection: { kind: t.kind, id: t.id },
+                      selection:
+                        t.kind === "camera"
+                          ? { kind: "camera" }
+                          : { kind: t.kind, id: t.id },
                     })
                   }
                 >
@@ -229,7 +274,10 @@ export function Timeline() {
                         dispatch({ type: "SET_TIME", time });
                         dispatch({
                           type: "SELECT",
-                          selection: { kind: t.kind, id: t.id },
+                          selection:
+                            t.kind === "camera"
+                              ? { kind: "camera" }
+                              : { kind: t.kind, id: t.id },
                         });
                       }}
                     />

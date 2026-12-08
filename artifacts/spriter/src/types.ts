@@ -67,6 +67,15 @@ export type SpriteKeyframe = Transform & {
   visible: boolean;
 };
 
+export type CameraKeyframe = {
+  time: number;
+  x: number;
+  y: number;
+  rotation: number;
+  zoom: number;
+  curve: CurveType;
+};
+
 export type Animation = {
   id: string;
   name: string;
@@ -75,6 +84,7 @@ export type Animation = {
   loop: boolean;
   boneTracks: Record<string, BoneKeyframe[]>;
   spriteTracks: Record<string, SpriteKeyframe[]>;
+  cameraTrack: CameraKeyframe[];
 };
 
 /** One clip in a cartoon montage (plays after previous clips). */
@@ -91,9 +101,34 @@ export type Composition = {
   loop: boolean;
 };
 
+export type CameraTrackTarget =
+  | { kind: "bone"; id: string }
+  | { kind: "sprite"; id: string }
+  | null;
+
+export type CameraPose = {
+  x: number;
+  y: number;
+  rotation: number;
+  zoom: number;
+};
+
 export type Camera = {
   width: number;
   height: number;
+  /** Preset id or "custom" */
+  aspect: string;
+  /** Rest / setup center of the frame in world space */
+  x: number;
+  y: number;
+  rotation: number;
+  zoom: number;
+  /** Follow bone or sprite; null = keyframed / manual only */
+  trackTarget: CameraTrackTarget;
+  /** 0 = hard follow target, 1 = ignore tracking (keys only) */
+  trackSmoothing: number;
+  trackOffsetX: number;
+  trackOffsetY: number;
 };
 
 export type Project = {
@@ -127,6 +162,7 @@ export type PlayMode = "animation" | "composition";
 export type Selection =
   | { kind: "bone"; id: string }
   | { kind: "sprite"; id: string }
+  | { kind: "camera" }
   | null;
 
 export type WorldTransform = Transform & {

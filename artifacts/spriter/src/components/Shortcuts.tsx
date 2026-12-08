@@ -65,7 +65,11 @@ export function Shortcuts() {
           dispatch({ type: "TOGGLE", key: "showGrid" });
           break;
         case "c":
-          dispatch({ type: "TOGGLE", key: "showCamera" });
+          if (e.shiftKey) {
+            dispatch({ type: "TOGGLE", key: "cameraCrop" });
+          } else {
+            dispatch({ type: "SELECT", selection: { kind: "camera" } });
+          }
           break;
         case "1":
           dispatch({ type: "SET_VIEW", zoom: 1, panX: 0, panY: 0 });

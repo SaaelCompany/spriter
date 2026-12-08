@@ -1,4 +1,5 @@
 import type { Animation, Bone, BoneKeyframe, Project, SpriteSlot } from "../types";
+import { defaultCamera } from "./camera";
 import { defaultLayers } from "./migrate";
 import { uid } from "./math";
 
@@ -323,6 +324,11 @@ export function createSampleProject(): Project {
       ],
     },
     spriteTracks: {},
+    cameraTrack: [
+      { time: 0, x: 0, y: 40, rotation: 0, zoom: 1, curve: "easeInOut" },
+      { time: 500, x: 12, y: 28, rotation: -3, zoom: 1.08, curve: "easeInOut" },
+      { time: 1000, x: 0, y: 40, rotation: 0, zoom: 1, curve: "easeInOut" },
+    ],
   };
 
   const wave: Animation = {
@@ -365,6 +371,7 @@ export function createSampleProject(): Project {
       ],
     },
     spriteTracks: {},
+    cameraTrack: [],
   };
 
   const idle: Animation = {
@@ -386,9 +393,17 @@ export function createSampleProject(): Project {
       ],
     },
     spriteTracks: {},
+    cameraTrack: [],
   };
 
   const compId = uid("comp");
+  const camera = {
+    ...defaultCamera(),
+    y: 40,
+    trackTarget: { kind: "bone" as const, id: head.id },
+    trackSmoothing: 0.25,
+    trackOffsetY: -20,
+  };
   return {
     version: 2,
     name: "Персонаж-мульт",
@@ -413,7 +428,7 @@ export function createSampleProject(): Project {
       },
     ],
     activeCompositionId: compId,
-    camera: { width: 640, height: 480 },
+    camera,
   };
 }
 
@@ -445,6 +460,7 @@ export function createEmptyProject(): Project {
         loop: true,
         boneTracks: {},
         spriteTracks: {},
+        cameraTrack: [],
       },
     ],
     activeAnimationId: animId,
@@ -457,6 +473,6 @@ export function createEmptyProject(): Project {
       },
     ],
     activeCompositionId: compId,
-    camera: { width: 640, height: 480 },
+    camera: defaultCamera(),
   };
 }

@@ -96,10 +96,26 @@ export function Toolbar() {
         <ToolBtn
           active={state.showCamera}
           onClick={() => dispatch({ type: "TOGGLE", key: "showCamera" })}
-          tip="Кадр (C)"
+          tip="Рамка камеры"
         >
           <Camera size={16} />
         </ToolBtn>
+        <button
+          className={`chip ${state.cameraCrop ? "active" : ""}`}
+          title="Обрезка камеры (Shift+C)"
+          onClick={() => dispatch({ type: "TOGGLE", key: "cameraCrop" })}
+        >
+          Обрезка
+        </button>
+        <button
+          className={`chip ${state.selection?.kind === "camera" ? "active" : ""}`}
+          title="Выбрать камеру (C)"
+          onClick={() =>
+            dispatch({ type: "SELECT", selection: { kind: "camera" } })
+          }
+        >
+          Камера
+        </button>
         <ToolBtn
           active={state.onionSkin}
           onClick={() => dispatch({ type: "TOGGLE", key: "onionSkin" })}

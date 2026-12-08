@@ -6,7 +6,8 @@ import {
   hitTestSprite,
 } from "../engine/bones";
 import { findIkChain, solveTwoBoneIK } from "../engine/ik";
-import { angleBetween, dist } from "../engine/math";
+import { angleBetween, DEG, dist } from "../engine/math";
+import { resolveCameraPose } from "../engine/camera";
 import { drawScene, screenToWorld, type ViewCamera } from "../engine/render";
 import { usePlaybackPose, useStore } from "../store";
 
@@ -54,6 +55,12 @@ type DragState =
       id: string;
       lastX: number;
       lastY: number;
+    }
+  | { kind: "moveCamera" }
+  | {
+      kind: "rotateCamera";
+      startAngle: number;
+      startRotation: number;
     };
 
 export function Viewport() {
@@ -101,11 +108,15 @@ export function Viewport() {
         showGrid: state.showGrid,
         showBones: state.showBones,
         showCamera: state.showCamera,
+        cameraCrop: state.cameraCrop,
         onionSkin:
           state.onionSkin &&
           pose.useAnimation &&
           state.playMode === "animation",
-        selectionId: state.selection?.id ?? null,
+        selectionId:
+          state.selection && state.selection.kind !== "camera"
+            ? state.selection.id
+            : null,
         selectionKind: state.selection?.kind ?? null,
         animation: pose.animation,
         cam: {
@@ -138,7 +149,19 @@ export function Viewport() {
   const toWorld = (e: React.PointerEvent) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
-    return screenToWorld(e.clientX - rect.left, e.clientY - rect.top, cam());
+    const scenePose = resolveCameraPose(
+      state.project,
+      pose.animation,
+      pose.time,
+      pose.useAnimation,
+    );
+    return screenToWorld(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      cam(),
+      scenePose,
+      state.cameraCrop,
+    );
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -155,6 +178,12 @@ export function Viewport() {
       pose.time,
       useAnim,
     );
+    const scenePose = resolveCameraPose(
+      state.project,
+      anim,
+      pose.time,
+      useAnim,
+    );
 
     if (e.button === 1 || state.tool === "pan" || e.shiftKey) {
       dragRef.current = {
@@ -164,6 +193,28 @@ export function Viewport() {
         panX: state.panX,
         panY: state.panY,
       };
+      return;
+    }
+
+    if (
+      state.selection?.kind === "camera" ||
+      (e.altKey && state.tool === "select")
+    ) {
+      dispatch({ type: "SELECT", selection: { kind: "camera" } });
+      dispatch({ type: "PUSH_HISTORY" });
+      if (state.tool === "rotate") {
+        const canvas = canvasRef.current!;
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2 + state.panX;
+        const cy = rect.top + rect.height / 2 + state.panY;
+        dragRef.current = {
+          kind: "rotateCamera",
+          startAngle: Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI),
+          startRotation: scenePose.rotation,
+        };
+      } else {
+        dragRef.current = { kind: "moveCamera" };
+      }
       return;
     }
 
@@ -437,6 +488,50 @@ export function Viewport() {
         id: sprite.id,
         patch: {},
         local: { x: sprite.local.x + dx, y: sprite.local.y + dy },
+        recordHistory: false,
+      });
+      return;
+    }
+
+    if (drag.kind === "moveCamera") {
+      const scenePose = resolveCameraPose(
+        state.project,
+        anim,
+        pose.time,
+        useAnim,
+      );
+      const invZ = 1 / (Math.max(0.05, state.zoom) * Math.max(0.05, scenePose.zoom));
+      let dx = e.movementX * invZ;
+      let dy = e.movementY * invZ;
+      if (state.cameraCrop) {
+        const r = scenePose.rotation * DEG;
+        const c = Math.cos(r);
+        const s = Math.sin(r);
+        const rx = dx * c - dy * s;
+        const ry = dx * s + dy * c;
+        dx = -rx;
+        dy = -ry;
+      }
+      dispatch({
+        type: "SET_CAMERA_POSE",
+        pose: { x: scenePose.x + dx, y: scenePose.y + dy },
+        recordHistory: false,
+      });
+      return;
+    }
+
+    if (drag.kind === "rotateCamera") {
+      const canvas = canvasRef.current!;
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2 + state.panX;
+      const cy = rect.top + rect.height / 2 + state.panY;
+      const ang =
+        Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+      dispatch({
+        type: "SET_CAMERA_POSE",
+        pose: {
+          rotation: drag.startRotation + (ang - drag.startAngle),
+        },
         recordHistory: false,
       });
     }

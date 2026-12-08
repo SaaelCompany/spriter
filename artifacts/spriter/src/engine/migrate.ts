@@ -1,3 +1,4 @@
+import { defaultCamera } from "./camera";
 import { uid } from "./math";
 import type { Animation, Composition, Layer, Project } from "../types";
 
@@ -5,10 +6,10 @@ type LegacyProject = {
   version?: number;
   bones?: Array<Record<string, unknown>>;
   sprites?: Array<Record<string, unknown>>;
-  animations?: Animation[];
+  animations?: Array<Partial<Animation> & { id?: string }>;
   activeAnimationId?: string;
   name?: string;
-  camera?: Project["camera"];
+  camera?: Partial<Project["camera"]>;
   images?: Project["images"];
   layers?: Layer[];
   activeLayerId?: string;
@@ -42,6 +43,19 @@ export function defaultLayers(): { layers: Layer[]; bgId: string; charId: string
         kind: "content",
       },
     ],
+  };
+}
+
+function normalizeAnimation(a: Partial<Animation> & { id?: string }): Animation {
+  return {
+    id: a.id ?? uid("anim"),
+    name: a.name ?? "Анимация",
+    duration: a.duration ?? 2000,
+    fps: a.fps ?? 24,
+    loop: a.loop !== false,
+    boneTracks: a.boneTracks ?? {},
+    spriteTracks: a.spriteTracks ?? {},
+    cameraTrack: a.cameraTrack ?? [],
   };
 }
 
@@ -88,19 +102,17 @@ export function migrateProject(raw: unknown): Project {
     visible: s.visible !== false,
   }));
 
-  const animations = data.animations?.length
-    ? data.animations
+  const animations = (data.animations?.length
+    ? data.animations.map(normalizeAnimation)
     : [
-        {
+        normalizeAnimation({
           id: uid("anim"),
           name: "Анимация 1",
           duration: 2000,
           fps: 24,
           loop: true,
-          boneTracks: {},
-          spriteTracks: {},
-        },
-      ];
+        }),
+      ]);
 
   const compositions: Composition[] = data.compositions?.length
     ? data.compositions
@@ -116,6 +128,23 @@ export function migrateProject(raw: unknown): Project {
         },
       ];
 
+  const baseCam = defaultCamera();
+  const camera = {
+    ...baseCam,
+    ...(data.camera ?? {}),
+    trackTarget: data.camera?.trackTarget ?? null,
+    trackSmoothing: data.camera?.trackSmoothing ?? baseCam.trackSmoothing,
+    trackOffsetX: data.camera?.trackOffsetX ?? 0,
+    trackOffsetY: data.camera?.trackOffsetY ?? 0,
+    aspect: data.camera?.aspect ?? baseCam.aspect,
+    x: data.camera?.x ?? baseCam.x,
+    y: data.camera?.y ?? baseCam.y,
+    rotation: data.camera?.rotation ?? 0,
+    zoom: data.camera?.zoom ?? 1,
+    width: data.camera?.width ?? baseCam.width,
+    height: data.camera?.height ?? baseCam.height,
+  };
+
   return {
     version: 2,
     name: data.name ?? "Проект",
@@ -128,6 +157,6 @@ export function migrateProject(raw: unknown): Project {
     activeAnimationId: data.activeAnimationId ?? animations[0].id,
     compositions,
     activeCompositionId: data.activeCompositionId ?? compositions[0].id,
-    camera: data.camera ?? { width: 640, height: 480 },
+    camera,
   };
 }

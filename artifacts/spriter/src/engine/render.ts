@@ -1,11 +1,17 @@
 import type {
   Animation,
   Bone,
+  CameraPose,
   ImageAsset,
   Project,
   WorldTransform,
 } from "../types";
 import { computeWorldTransforms, getSpriteWorld } from "./bones";
+import {
+  applyCameraViewTransform,
+  resolveCameraPose,
+} from "./camera";
+import { DEG } from "./math";
 
 export type ViewCamera = {
   zoom: number;
@@ -26,15 +32,29 @@ export function getImage(asset: ImageAsset): HTMLImageElement | null {
   return img;
 }
 
+/** Convert screen point to world, accounting for editor view and scene camera. */
 export function screenToWorld(
   sx: number,
   sy: number,
   cam: ViewCamera,
+  scenePose?: CameraPose | null,
+  cameraCrop?: boolean,
 ): { x: number; y: number } {
-  return {
-    x: (sx - cam.width / 2 - cam.panX) / cam.zoom,
-    y: (sy - cam.height / 2 - cam.panY) / cam.zoom,
-  };
+  let x = (sx - cam.width / 2 - cam.panX) / cam.zoom;
+  let y = (sy - cam.height / 2 - cam.panY) / cam.zoom;
+  if (scenePose && cameraCrop) {
+    const invZ = 1 / (scenePose.zoom || 1e-6);
+    x *= invZ;
+    y *= invZ;
+    const r = scenePose.rotation * DEG;
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    const rx = x * c - y * s;
+    const ry = x * s + y * c;
+    x = rx + scenePose.x;
+    y = ry + scenePose.y;
+  }
+  return { x, y };
 }
 
 export function worldToScreen(
@@ -57,9 +77,10 @@ export function drawScene(
     showGrid: boolean;
     showBones: boolean;
     showCamera: boolean;
+    cameraCrop: boolean;
     onionSkin: boolean;
     selectionId: string | null;
-    selectionKind: "bone" | "sprite" | null;
+    selectionKind: "bone" | "sprite" | "camera" | null;
     cam: ViewCamera;
     animation?: Animation | null;
     ghostAlpha?: number;
@@ -69,66 +90,123 @@ export function drawScene(
   ctx.save();
   ctx.clearRect(0, 0, cam.width, cam.height);
 
-  // Atmosphere background
   const grad = ctx.createLinearGradient(0, 0, 0, cam.height);
-  grad.addColorStop(0, "#1a2420");
-  grad.addColorStop(0.55, "#24302a");
-  grad.addColorStop(1, "#1c2622");
+  grad.addColorStop(0, "#121816");
+  grad.addColorStop(0.55, "#1a221e");
+  grad.addColorStop(1, "#0e1210");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, cam.width, cam.height);
-
-  ctx.translate(cam.width / 2 + cam.panX, cam.height / 2 + cam.panY);
-  ctx.scale(cam.zoom, cam.zoom);
-
-  if (opts.showGrid) drawGrid(ctx, cam);
-  if (opts.showCamera) drawCameraFrame(ctx, project.camera.width, project.camera.height);
 
   const anim =
     opts.animation ??
     project.animations.find((a) => a.id === project.activeAnimationId) ??
     null;
 
-  if (opts.onionSkin && opts.useAnimation && anim) {
-    const step = anim.duration / 8;
-    drawOnion(ctx, project, anim, opts.time - step, 0.12);
-    drawOnion(ctx, project, anim, opts.time + step, 0.12);
-  }
-
-  const world = computeWorldTransforms(
-    project.bones,
+  const pose = resolveCameraPose(
+    project,
     anim,
     opts.time,
     opts.useAnimation,
   );
 
-  const layers = [...project.layers].sort((a, b) => a.order - b.order);
-  for (const layer of layers) {
-    if (!layer.visible) continue;
-    ctx.save();
-    ctx.globalAlpha = layer.opacity;
-    const layerSprites = project.sprites.filter((s) => s.layerId === layer.id);
-    drawSprites(
-      ctx,
-      project,
-      layerSprites,
-      world,
-      anim,
-      opts.time,
+  const cw = project.camera.width;
+  const ch = project.camera.height;
+
+  ctx.translate(cam.width / 2 + cam.panX, cam.height / 2 + cam.panY);
+  ctx.scale(cam.zoom, cam.zoom);
+
+  const drawContent = (contentAnim: Animation | null, contentTime: number) => {
+    if (opts.showGrid && !opts.cameraCrop) drawGrid(ctx, cam);
+    const world = computeWorldTransforms(
+      project.bones,
+      contentAnim,
+      contentTime,
       opts.useAnimation,
-      opts.selectionId,
-      opts.selectionKind,
     );
-    if (opts.showBones) {
-      const layerBones = project.bones.filter((b) => b.layerId === layer.id);
-      drawBones(
+    const layers = [...project.layers].sort((a, b) => a.order - b.order);
+    for (const layer of layers) {
+      if (!layer.visible) continue;
+      ctx.save();
+      ctx.globalAlpha = layer.opacity;
+      const layerSprites = project.sprites.filter((s) => s.layerId === layer.id);
+      drawSprites(
         ctx,
-        layerBones,
+        project,
+        layerSprites,
         world,
+        contentAnim,
+        contentTime,
+        opts.useAnimation,
         opts.selectionId,
         opts.selectionKind,
       );
+      if (opts.showBones) {
+        const layerBones = project.bones.filter((b) => b.layerId === layer.id);
+        drawBones(
+          ctx,
+          layerBones,
+          world,
+          opts.selectionId,
+          opts.selectionKind,
+        );
+      }
+      ctx.restore();
     }
+  };
+
+  if (opts.cameraCrop) {
+    ctx.save();
+    applyCameraViewTransform(ctx, pose);
+    ctx.beginPath();
+    ctx.rect(-cw / 2, -ch / 2, cw, ch);
+    ctx.clip();
+
+    // Inside frame: subtle stage fill
+    ctx.fillStyle = "#24302a";
+    ctx.fillRect(-cw / 2, -ch / 2, cw, ch);
+
+    if (opts.showGrid) drawGrid(ctx, cam);
+
+    if (opts.onionSkin && opts.useAnimation && anim) {
+      const step = anim.duration / 8;
+      drawOnion(ctx, project, anim, opts.time - step, 0.12);
+      drawOnion(ctx, project, anim, opts.time + step, 0.12);
+    }
+
+    drawContent(anim, opts.time);
     ctx.restore();
+
+    // Frame border in camera space
+    if (opts.showCamera) {
+      ctx.save();
+      applyCameraViewTransform(ctx, pose);
+      drawCameraFrame(ctx, cw, ch, opts.selectionKind === "camera");
+      ctx.restore();
+    }
+  } else {
+    if (opts.onionSkin && opts.useAnimation && anim) {
+      const step = anim.duration / 8;
+      drawOnion(ctx, project, anim, opts.time - step, 0.12);
+      drawOnion(ctx, project, anim, opts.time + step, 0.12);
+    }
+    drawContent(anim, opts.time);
+
+    if (opts.showCamera) {
+      ctx.save();
+      ctx.translate(pose.x, pose.y);
+      ctx.rotate(pose.rotation * DEG);
+      const fw = cw / (pose.zoom || 1);
+      const fh = ch / (pose.zoom || 1);
+      drawCameraFrame(ctx, fw, fh, opts.selectionKind === "camera");
+      // Dim outside
+      ctx.fillStyle = "rgba(8, 12, 10, 0.55)";
+      ctx.beginPath();
+      const big = 4000;
+      ctx.rect(-big, -big, big * 2, big * 2);
+      ctx.rect(-fw / 2, -fh / 2, fw, fh);
+      ctx.fill("evenodd");
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -165,7 +243,6 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: ViewCamera) {
     ctx.lineTo(extent, y);
   }
   ctx.stroke();
-  // axes
   ctx.strokeStyle = "rgba(232, 149, 90, 0.35)";
   ctx.beginPath();
   ctx.moveTo(-extent, 0);
@@ -180,15 +257,30 @@ function drawCameraFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
+  selected = false,
 ) {
   ctx.save();
-  ctx.strokeStyle = "rgba(255, 214, 170, 0.55)";
-  ctx.setLineDash([8, 6]);
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = selected ? "#7ee0c3" : "rgba(255, 214, 170, 0.7)";
+  ctx.setLineDash(selected ? [] : [8, 6]);
+  ctx.lineWidth = selected ? 2.5 : 1.5;
   ctx.strokeRect(-w / 2, -h / 2, w, h);
   ctx.setLineDash([]);
-  ctx.fillStyle = "rgba(255, 214, 170, 0.08)";
-  ctx.fillRect(-w / 2, -h / 2, w, h);
+  // Corner marks
+  const c = Math.min(24, w * 0.08, h * 0.08);
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -h / 2 + c);
+  ctx.lineTo(-w / 2, -h / 2);
+  ctx.lineTo(-w / 2 + c, -h / 2);
+  ctx.moveTo(w / 2 - c, -h / 2);
+  ctx.lineTo(w / 2, -h / 2);
+  ctx.lineTo(w / 2, -h / 2 + c);
+  ctx.moveTo(w / 2, h / 2 - c);
+  ctx.lineTo(w / 2, h / 2);
+  ctx.lineTo(w / 2 - c, h / 2);
+  ctx.moveTo(-w / 2 + c, h / 2);
+  ctx.lineTo(-w / 2, h / 2);
+  ctx.lineTo(-w / 2, h / 2 - c);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -201,7 +293,7 @@ function drawSprites(
   time: number,
   useAnimation: boolean,
   selectionId: string | null,
-  selectionKind: "bone" | "sprite" | null,
+  selectionKind: "bone" | "sprite" | "camera" | null,
 ) {
   const sorted = [...sprites].sort((a, b) => a.zIndex - b.zIndex);
   for (const sprite of sorted) {
@@ -243,7 +335,7 @@ function drawBones(
   bones: Bone[],
   world: Map<string, WorldTransform>,
   selectionId: string | null,
-  selectionKind: "bone" | "sprite" | null,
+  selectionKind: "bone" | "sprite" | "camera" | null,
 ) {
   for (const bone of bones) {
     const w = world.get(bone.id);
@@ -254,7 +346,6 @@ function drawBones(
     ctx.strokeStyle = selected ? "#7ee0c3" : bone.color;
     ctx.fillStyle = selected ? "#7ee0c3" : bone.color;
 
-    // bone shape
     const dx = w.tipX - w.worldX;
     const dy = w.tipY - w.worldY;
     const len = Math.hypot(dx, dy) || 1;
@@ -280,7 +371,6 @@ function drawBones(
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    // joints
     ctx.beginPath();
     ctx.arc(w.worldX, w.worldY, selected ? 5.5 : 4, 0, Math.PI * 2);
     ctx.fill();
@@ -327,6 +417,7 @@ export function drawExportFrame(
     showGrid: false,
     showBones: false,
     showCamera: false,
+    cameraCrop: true,
     onionSkin: false,
     selectionId: null,
     selectionKind: null,
