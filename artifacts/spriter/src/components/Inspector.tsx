@@ -1,0 +1,272 @@
+import { getBoneLocal } from "../engine/bones";
+import { useActiveAnimation, useStore } from "../store";
+
+export function Inspector() {
+  const { state, dispatch } = useStore();
+  const anim = useActiveAnimation();
+  const sel = state.selection;
+
+  if (!sel) {
+    return (
+      <aside className="panel inspector">
+        <div className="panel-head">
+          <h2>Инспектор</h2>
+        </div>
+        <p className="muted pad">Выберите кость или спрайт</p>
+        <AnimSettings />
+      </aside>
+    );
+  }
+
+  if (sel.kind === "bone") {
+    const bone = state.project.bones.find((b) => b.id === sel.id);
+    if (!bone) return null;
+    const local = getBoneLocal(bone, anim, state.time, state.mode === "animate");
+    const isSetup = state.mode === "setup";
+
+    const setNum = (field: keyof typeof local, value: number) => {
+      if (isSetup) {
+        dispatch({ type: "UPDATE_BONE", id: bone.id, patch: {}, rest: { [field]: value } });
+      } else {
+        dispatch({
+          type: "UPDATE_BONE",
+          id: bone.id,
+          patch: {},
+          animate: { ...local, [field]: value },
+        });
+      }
+    };
+
+    return (
+      <aside className="panel inspector">
+        <div className="panel-head">
+          <h2>Кость</h2>
+        </div>
+        <label className="field">
+          Имя
+          <input
+            value={bone.name}
+            onChange={(e) =>
+              dispatch({ type: "UPDATE_BONE", id: bone.id, patch: { name: e.target.value } })
+            }
+          />
+        </label>
+        <label className="field">
+          Длина
+          <input
+            type="number"
+            value={Math.round(bone.length)}
+            onChange={(e) =>
+              dispatch({
+                type: "UPDATE_BONE",
+                id: bone.id,
+                patch: { length: Number(e.target.value) },
+              })
+            }
+          />
+        </label>
+        <div className="field-grid">
+          <Num label="X" value={local.x} onChange={(v) => setNum("x", v)} />
+          <Num label="Y" value={local.y} onChange={(v) => setNum("y", v)} />
+          <Num label="Угол" value={local.rotation} onChange={(v) => setNum("rotation", v)} />
+          <Num label="Scale X" value={local.scaleX} step={0.05} onChange={(v) => setNum("scaleX", v)} />
+          <Num label="Scale Y" value={local.scaleY} step={0.05} onChange={(v) => setNum("scaleY", v)} />
+        </div>
+        <label className="field">
+          Цвет
+          <input
+            type="color"
+            value={bone.color}
+            onChange={(e) =>
+              dispatch({ type: "UPDATE_BONE", id: bone.id, patch: { color: e.target.value } })
+            }
+          />
+        </label>
+        <AnimSettings />
+      </aside>
+    );
+  }
+
+  const sprite = state.project.sprites.find((s) => s.id === sel.id);
+  if (!sprite) return null;
+
+  return (
+    <aside className="panel inspector">
+      <div className="panel-head">
+        <h2>Спрайт</h2>
+      </div>
+      <label className="field">
+        Имя
+        <input
+          value={sprite.name}
+          onChange={(e) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: { name: e.target.value },
+            })
+          }
+        />
+      </label>
+      <label className="field">
+        Кость
+        <select
+          value={sprite.boneId ?? ""}
+          onChange={(e) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: { boneId: e.target.value || null },
+            })
+          }
+        >
+          <option value="">— мир —</option>
+          {state.project.bones.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="field-grid">
+        <Num
+          label="X"
+          value={sprite.local.x}
+          onChange={(v) =>
+            dispatch({ type: "UPDATE_SPRITE", id: sprite.id, patch: {}, local: { x: v } })
+          }
+        />
+        <Num
+          label="Y"
+          value={sprite.local.y}
+          onChange={(v) =>
+            dispatch({ type: "UPDATE_SPRITE", id: sprite.id, patch: {}, local: { y: v } })
+          }
+        />
+        <Num
+          label="Угол"
+          value={sprite.local.rotation}
+          onChange={(v) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: {},
+              local: { rotation: v },
+            })
+          }
+        />
+        <Num
+          label="Ширина"
+          value={sprite.width}
+          onChange={(v) =>
+            dispatch({ type: "UPDATE_SPRITE", id: sprite.id, patch: { width: v } })
+          }
+        />
+        <Num
+          label="Высота"
+          value={sprite.height}
+          onChange={(v) =>
+            dispatch({ type: "UPDATE_SPRITE", id: sprite.id, patch: { height: v } })
+          }
+        />
+        <Num
+          label="Z"
+          value={sprite.zIndex}
+          onChange={(v) =>
+            dispatch({ type: "UPDATE_SPRITE", id: sprite.id, patch: { zIndex: v } })
+          }
+        />
+      </div>
+      <label className="field">
+        Заливка
+        <input
+          type="color"
+          value={sprite.fill.startsWith("#") ? sprite.fill : "#7eb8a4"}
+          onChange={(e) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: { fill: e.target.value },
+            })
+          }
+        />
+      </label>
+      <label className="chk block">
+        <input
+          type="checkbox"
+          checked={sprite.visible}
+          onChange={(e) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: { visible: e.target.checked },
+            })
+          }
+        />
+        Видимый
+      </label>
+      <AnimSettings />
+    </aside>
+  );
+}
+
+function AnimSettings() {
+  const { dispatch } = useStore();
+  const anim = useActiveAnimation();
+  return (
+    <div className="panel-section">
+      <div className="section-title">Анимация</div>
+      <label className="field">
+        Название
+        <input
+          value={anim.name}
+          onChange={(e) =>
+            dispatch({
+              type: "RENAME_ANIMATION",
+              id: anim.id,
+              name: e.target.value,
+            })
+          }
+        />
+      </label>
+      <label className="chk block">
+        <input
+          type="checkbox"
+          checked={anim.loop}
+          onChange={(e) =>
+            dispatch({
+              type: "PATCH_ANIMATION",
+              id: anim.id,
+              patch: { loop: e.target.checked },
+            })
+          }
+        />
+        Зациклить
+      </label>
+    </div>
+  );
+}
+
+function Num({
+  label,
+  value,
+  onChange,
+  step = 1,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  step?: number;
+}) {
+  return (
+    <label className="field">
+      {label}
+      <input
+        type="number"
+        step={step}
+        value={Number.isFinite(value) ? Number(value.toFixed(2)) : 0}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </label>
+  );
+}
