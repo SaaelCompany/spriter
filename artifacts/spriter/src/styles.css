@@ -640,6 +640,12 @@ button {
   letter-spacing: 0.04em;
 }
 
+.tl-label-ruler {
+  height: 22px;
+  cursor: default;
+  border-bottom: 1px solid var(--line);
+}
+
 .timeline-tracks {
   position: relative;
   overflow: auto;
@@ -660,6 +666,7 @@ button {
   font-family: var(--mono);
   font-size: 0.65rem;
   color: var(--muted);
+  user-select: none;
 }
 
 .tl-ruler span {

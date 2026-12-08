@@ -348,6 +348,7 @@ export function Timeline() {
 
       <div className="timeline-body">
         <div className="timeline-labels">
+          <div className="tl-label tl-label-ruler" aria-hidden />
           <div className="tl-label tl-label-fixed">
             <Mic size={12} /> Аудио
           </div>
