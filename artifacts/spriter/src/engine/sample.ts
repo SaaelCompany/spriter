@@ -1,4 +1,5 @@
 import type { Animation, Bone, BoneKeyframe, Project, SpriteSlot } from "../types";
+import { defaultLayers } from "./migrate";
 import { uid } from "./math";
 
 const C = {
@@ -10,21 +11,25 @@ const C = {
   shoe: "#264653",
   eye: "#1f2a24",
   mouth: "#c45c4a",
+  sky: "#7eb8da",
+  ground: "#6b8f71",
 };
 
 function bone(
   name: string,
   parentId: string | null,
+  layerId: string,
   length: number,
   rest: Bone["rest"],
   color = C.bone,
 ): Bone {
-  return { id: uid("bone"), name, parentId, length, color, rest };
+  return { id: uid("bone"), name, parentId, layerId, length, color, rest };
 }
 
 function sprite(
   name: string,
   boneId: string | null,
+  layerId: string,
   fill: string,
   width: number,
   height: number,
@@ -37,6 +42,7 @@ function sprite(
     id: uid("spr"),
     name,
     boneId,
+    layerId,
     imageId: null,
     fill,
     width,
@@ -71,7 +77,10 @@ function key(
  * Legs use ~180° local (down). Arms use ~±90° from torso.
  */
 export function createSampleProject(): Project {
-  const root = bone("Корень", null, 8, {
+  const { layers, bgId, charId } = defaultLayers();
+  const L = charId;
+
+  const root = bone("Корень", null, L, 8, {
     x: 0,
     y: 40,
     rotation: -90,
@@ -79,7 +88,7 @@ export function createSampleProject(): Project {
     scaleY: 1,
   });
 
-  const hips = bone("Таз", root.id, 14, {
+  const hips = bone("Таз", root.id, L, 14, {
     x: 8,
     y: 0,
     rotation: 0,
@@ -87,7 +96,7 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.leg);
 
-  const torso = bone("Торс", hips.id, 70, {
+  const torso = bone("Торс", hips.id, L, 70, {
     x: 14,
     y: 0,
     rotation: 0,
@@ -95,7 +104,7 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.torso);
 
-  const neck = bone("Шея", torso.id, 14, {
+  const neck = bone("Шея", torso.id, L, 14, {
     x: 70,
     y: 0,
     rotation: 0,
@@ -103,7 +112,7 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.head);
 
-  const head = bone("Голова", neck.id, 34, {
+  const head = bone("Голова", neck.id, L, 34, {
     x: 14,
     y: 0,
     rotation: 0,
@@ -111,22 +120,21 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.head);
 
-  // Arms: from upper torso. Parent points up; ±100° local swings outward/down.
-  const lShoulder = bone("Л.плечо", torso.id, 36, {
+  const lShoulder = bone("Л.плечо", torso.id, L, 36, {
     x: 58,
     y: -2,
     rotation: 105,
     scaleX: 1,
     scaleY: 1,
   }, C.arm);
-  const lArm = bone("Л.рука", lShoulder.id, 32, {
+  const lArm = bone("Л.рука", lShoulder.id, L, 32, {
     x: 36,
     y: 0,
     rotation: 15,
     scaleX: 1,
     scaleY: 1,
   }, C.arm);
-  const lHand = bone("Л.кисть", lArm.id, 14, {
+  const lHand = bone("Л.кисть", lArm.id, L, 14, {
     x: 32,
     y: 0,
     rotation: 0,
@@ -134,21 +142,21 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.head);
 
-  const rShoulder = bone("П.плечо", torso.id, 36, {
+  const rShoulder = bone("П.плечо", torso.id, L, 36, {
     x: 58,
     y: 2,
     rotation: -105,
     scaleX: 1,
     scaleY: 1,
   }, C.arm);
-  const rArm = bone("П.рука", rShoulder.id, 32, {
+  const rArm = bone("П.рука", rShoulder.id, L, 32, {
     x: 36,
     y: 0,
     rotation: -15,
     scaleX: 1,
     scaleY: 1,
   }, C.arm);
-  const rHand = bone("П.кисть", rArm.id, 14, {
+  const rHand = bone("П.кисть", rArm.id, L, 14, {
     x: 32,
     y: 0,
     rotation: 0,
@@ -156,22 +164,21 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.head);
 
-  // Legs: ~180° local = down the screen from hips.
-  const lThigh = bone("Л.бедро", hips.id, 48, {
+  const lThigh = bone("Л.бедро", hips.id, L, 48, {
     x: 6,
     y: -10,
     rotation: 160,
     scaleX: 1,
     scaleY: 1,
   }, C.leg);
-  const lShin = bone("Л.голень", lThigh.id, 44, {
+  const lShin = bone("Л.голень", lThigh.id, L, 44, {
     x: 48,
     y: 0,
     rotation: 20,
     scaleX: 1,
     scaleY: 1,
   }, C.leg);
-  const lFoot = bone("Л.стопа", lShin.id, 24, {
+  const lFoot = bone("Л.стопа", lShin.id, L, 24, {
     x: 44,
     y: 0,
     rotation: 70,
@@ -179,21 +186,21 @@ export function createSampleProject(): Project {
     scaleY: 1,
   }, C.shoe);
 
-  const rThigh = bone("П.бедро", hips.id, 48, {
+  const rThigh = bone("П.бедро", hips.id, L, 48, {
     x: 6,
     y: 10,
     rotation: 200,
     scaleX: 1,
     scaleY: 1,
   }, C.leg);
-  const rShin = bone("П.голень", rThigh.id, 44, {
+  const rShin = bone("П.голень", rThigh.id, L, 44, {
     x: 48,
     y: 0,
     rotation: -20,
     scaleX: 1,
     scaleY: 1,
   }, C.leg);
-  const rFoot = bone("П.стопа", rShin.id, 24, {
+  const rFoot = bone("П.стопа", rShin.id, L, 24, {
     x: 44,
     y: 0,
     rotation: -70,
@@ -202,50 +209,40 @@ export function createSampleProject(): Project {
   }, C.shoe);
 
   const bones = [
-    root,
-    hips,
-    torso,
-    neck,
-    head,
-    lShoulder,
-    lArm,
-    lHand,
-    rShoulder,
-    rArm,
-    rHand,
-    lThigh,
-    lShin,
-    lFoot,
-    rThigh,
-    rShin,
-    rFoot,
+    root, hips, torso, neck, head,
+    lShoulder, lArm, lHand,
+    rShoulder, rArm, rHand,
+    lThigh, lShin, lFoot,
+    rThigh, rShin, rFoot,
   ];
 
   const sprites: SpriteSlot[] = [
-    sprite("Таз", hips.id, C.leg, 36, 22, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
-    sprite("Тело", torso.id, C.torso, 46, 72, { x: 36, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 3),
-    sprite("Голова", head.id, C.head, 54, 54, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 8, 0.5, 0.55),
-    sprite("Глаз Л", head.id, C.eye, 7, 9, { x: 20, y: -11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
-    sprite("Глаз П", head.id, C.eye, 7, 9, { x: 20, y: 11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
-    sprite("Рот", head.id, C.mouth, 14, 5, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
-    sprite("Л.плечо", lShoulder.id, C.arm, 34, 16, { x: 18, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
-    sprite("Л.рука", lArm.id, C.arm, 30, 14, { x: 16, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
-    sprite("Л.кисть", lHand.id, C.head, 16, 16, { x: 7, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 6),
-    sprite("П.плечо", rShoulder.id, C.arm, 34, 16, { x: 18, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
-    sprite("П.рука", rArm.id, C.arm, 30, 14, { x: 16, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
-    sprite("П.кисть", rHand.id, C.head, 16, 16, { x: 7, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
-    sprite("Л.бедро", lThigh.id, C.leg, 22, 46, { x: 24, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
-    sprite("Л.голень", lShin.id, C.leg, 18, 42, { x: 22, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
-    sprite("Л.нога", lFoot.id, C.shoe, 28, 12, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 3),
-    sprite("П.бедро", rThigh.id, C.leg, 22, 46, { x: 24, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
-    sprite("П.голень", rShin.id, C.leg, 18, 42, { x: 22, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
-    sprite("П.нога", rFoot.id, C.shoe, 28, 12, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
+    sprite("Небо", null, bgId, C.sky, 640, 360, { x: 0, y: -60, rotation: 0, scaleX: 1, scaleY: 1 }, -2),
+    sprite("Земля", null, bgId, C.ground, 640, 160, { x: 0, y: 180, rotation: 0, scaleX: 1, scaleY: 1 }, -1),
+    sprite("Таз", hips.id, L, C.leg, 36, 22, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
+    sprite("Тело", torso.id, L, C.torso, 46, 72, { x: 36, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 3),
+    sprite("Голова", head.id, L, C.head, 54, 54, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 8, 0.5, 0.55),
+    sprite("Глаз Л", head.id, L, C.eye, 7, 9, { x: 20, y: -11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
+    sprite("Глаз П", head.id, L, C.eye, 7, 9, { x: 20, y: 11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
+    sprite("Рот", head.id, L, C.mouth, 14, 5, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
+    sprite("Л.плечо", lShoulder.id, L, C.arm, 34, 16, { x: 18, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
+    sprite("Л.рука", lArm.id, L, C.arm, 30, 14, { x: 16, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
+    sprite("Л.кисть", lHand.id, L, C.head, 16, 16, { x: 7, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 6),
+    sprite("П.плечо", rShoulder.id, L, C.arm, 34, 16, { x: 18, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
+    sprite("П.рука", rArm.id, L, C.arm, 30, 14, { x: 16, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
+    sprite("П.кисть", rHand.id, L, C.head, 16, 16, { x: 7, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 1),
+    sprite("Л.бедро", lThigh.id, L, C.leg, 22, 46, { x: 24, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
+    sprite("Л.голень", lShin.id, L, C.leg, 18, 42, { x: 22, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 2),
+    sprite("Л.нога", lFoot.id, L, C.shoe, 28, 12, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 3),
+    sprite("П.бедро", rThigh.id, L, C.leg, 22, 46, { x: 24, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
+    sprite("П.голень", rShin.id, L, C.leg, 18, 42, { x: 22, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
+    sprite("П.нога", rFoot.id, L, C.shoe, 28, 12, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 0),
   ];
 
   const walkId = uid("anim");
   const waveId = uid("anim");
+  const idleId = uid("anim");
 
-  // Walk keys store absolute local rotations (same space as rest).
   const walk: Animation = {
     id: walkId,
     name: "Ходьба",
@@ -370,20 +367,59 @@ export function createSampleProject(): Project {
     spriteTracks: {},
   };
 
+  const idle: Animation = {
+    id: idleId,
+    name: "Стойка",
+    duration: 800,
+    fps: 24,
+    loop: true,
+    boneTracks: {
+      [torso.id]: [
+        key(0, 0, { x: 14 }),
+        key(400, 2, { x: 14 }),
+        key(800, 0, { x: 14 }),
+      ],
+      [head.id]: [
+        key(0, 0, { x: 14 }),
+        key(400, -3, { x: 14 }),
+        key(800, 0, { x: 14 }),
+      ],
+    },
+    spriteTracks: {},
+  };
+
+  const compId = uid("comp");
   return {
-    version: 1,
+    version: 2,
     name: "Персонаж-мульт",
+    layers,
+    activeLayerId: charId,
     bones,
     sprites,
     images: [],
-    animations: [walk, wave],
+    animations: [walk, wave, idle],
     activeAnimationId: walkId,
+    compositions: [
+      {
+        id: compId,
+        name: "Короткий мультик",
+        clips: [
+          { id: uid("clip"), animationId: idleId },
+          { id: uid("clip"), animationId: waveId },
+          { id: uid("clip"), animationId: walkId },
+          { id: uid("clip"), animationId: walkId },
+        ],
+        loop: true,
+      },
+    ],
+    activeCompositionId: compId,
     camera: { width: 640, height: 480 },
   };
 }
 
 export function createEmptyProject(): Project {
-  const root = bone("Корень", null, 40, {
+  const { layers, charId } = defaultLayers();
+  const root = bone("Корень", null, charId, 40, {
     x: 0,
     y: 0,
     rotation: -90,
@@ -391,9 +427,12 @@ export function createEmptyProject(): Project {
     scaleY: 1,
   });
   const animId = uid("anim");
+  const compId = uid("comp");
   return {
-    version: 1,
+    version: 2,
     name: "Новый мультфильм",
+    layers,
+    activeLayerId: charId,
     bones: [root],
     sprites: [],
     images: [],
@@ -409,6 +448,15 @@ export function createEmptyProject(): Project {
       },
     ],
     activeAnimationId: animId,
+    compositions: [
+      {
+        id: compId,
+        name: "Мультик 1",
+        clips: [{ id: uid("clip"), animationId: animId }],
+        loop: true,
+      },
+    ],
+    activeCompositionId: compId,
     camera: { width: 640, height: 480 },
   };
 }

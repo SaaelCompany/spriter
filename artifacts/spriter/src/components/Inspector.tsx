@@ -52,6 +52,25 @@ export function Inspector() {
           />
         </label>
         <label className="field">
+          Слой
+          <select
+            value={bone.layerId}
+            onChange={(e) =>
+              dispatch({
+                type: "UPDATE_BONE",
+                id: bone.id,
+                patch: { layerId: e.target.value },
+              })
+            }
+          >
+            {state.project.layers.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
           Длина
           <input
             type="number"
@@ -107,6 +126,25 @@ export function Inspector() {
             })
           }
         />
+      </label>
+      <label className="field">
+        Слой
+        <select
+          value={sprite.layerId}
+          onChange={(e) =>
+            dispatch({
+              type: "UPDATE_SPRITE",
+              id: sprite.id,
+              patch: { layerId: e.target.value },
+            })
+          }
+        >
+          {state.project.layers.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="field">
         Кость

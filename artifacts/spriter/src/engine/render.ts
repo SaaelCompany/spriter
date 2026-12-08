@@ -61,6 +61,7 @@ export function drawScene(
     selectionId: string | null;
     selectionKind: "bone" | "sprite" | null;
     cam: ViewCamera;
+    animation?: Animation | null;
     ghostAlpha?: number;
   },
 ) {
@@ -83,7 +84,9 @@ export function drawScene(
   if (opts.showCamera) drawCameraFrame(ctx, project.camera.width, project.camera.height);
 
   const anim =
-    project.animations.find((a) => a.id === project.activeAnimationId) ?? null;
+    opts.animation ??
+    project.animations.find((a) => a.id === project.activeAnimationId) ??
+    null;
 
   if (opts.onionSkin && opts.useAnimation && anim) {
     const step = anim.duration / 8;
@@ -98,9 +101,34 @@ export function drawScene(
     opts.useAnimation,
   );
 
-  drawSprites(ctx, project, world, anim, opts.time, opts.useAnimation, opts.selectionId, opts.selectionKind);
-  if (opts.showBones) {
-    drawBones(ctx, project.bones, world, opts.selectionId, opts.selectionKind);
+  const layers = [...project.layers].sort((a, b) => a.order - b.order);
+  for (const layer of layers) {
+    if (!layer.visible) continue;
+    ctx.save();
+    ctx.globalAlpha = layer.opacity;
+    const layerSprites = project.sprites.filter((s) => s.layerId === layer.id);
+    drawSprites(
+      ctx,
+      project,
+      layerSprites,
+      world,
+      anim,
+      opts.time,
+      opts.useAnimation,
+      opts.selectionId,
+      opts.selectionKind,
+    );
+    if (opts.showBones) {
+      const layerBones = project.bones.filter((b) => b.layerId === layer.id);
+      drawBones(
+        ctx,
+        layerBones,
+        world,
+        opts.selectionId,
+        opts.selectionKind,
+      );
+    }
+    ctx.restore();
   }
 
   ctx.restore();
@@ -117,7 +145,7 @@ function drawOnion(
   const world = computeWorldTransforms(project.bones, anim, t, true);
   ctx.save();
   ctx.globalAlpha = alpha;
-  drawSprites(ctx, project, world, anim, t, true, null, null);
+  drawSprites(ctx, project, project.sprites, world, anim, t, true, null, null);
   ctx.restore();
 }
 
@@ -167,6 +195,7 @@ function drawCameraFrame(
 function drawSprites(
   ctx: CanvasRenderingContext2D,
   project: Project,
+  sprites: Project["sprites"],
   world: Map<string, WorldTransform>,
   anim: Animation | null,
   time: number,
@@ -174,7 +203,7 @@ function drawSprites(
   selectionId: string | null,
   selectionKind: "bone" | "sprite" | null,
 ) {
-  const sorted = [...project.sprites].sort((a, b) => a.zIndex - b.zIndex);
+  const sorted = [...sprites].sort((a, b) => a.zIndex - b.zIndex);
   for (const sprite of sorted) {
     const w = getSpriteWorld(sprite, world, anim, time, useAnimation);
     if (!w.visible) continue;
@@ -285,6 +314,7 @@ export function drawExportFrame(
   canvas: HTMLCanvasElement,
   project: Project,
   time: number,
+  animation?: Animation | null,
 ) {
   const ctx = canvas.getContext("2d")!;
   const w = project.camera.width;
@@ -300,6 +330,7 @@ export function drawExportFrame(
     onionSkin: false,
     selectionId: null,
     selectionKind: null,
+    animation: animation ?? null,
     cam: { zoom: 1, panX: 0, panY: 0, width: w, height: h },
   });
 }

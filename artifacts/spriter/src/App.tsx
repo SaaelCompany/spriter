@@ -1,6 +1,6 @@
 import { ExportPanel } from "./components/ExportPanel";
-import { Hierarchy } from "./components/Hierarchy";
 import { Inspector } from "./components/Inspector";
+import { LeftSidebar } from "./components/LeftSidebar";
 import { Shortcuts } from "./components/Shortcuts";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
@@ -14,7 +14,7 @@ export default function App() {
       <div className="app-shell">
         <Toolbar />
         <div className="workspace">
-          <Hierarchy />
+          <LeftSidebar />
           <main className="stage">
             <Viewport />
             <ExportPanel />

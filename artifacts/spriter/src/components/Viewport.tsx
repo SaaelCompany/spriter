@@ -8,7 +8,7 @@ import {
 import { findIkChain, solveTwoBoneIK } from "../engine/ik";
 import { angleBetween, dist } from "../engine/math";
 import { drawScene, screenToWorld, type ViewCamera } from "../engine/render";
-import { useActiveAnimation, useStore } from "../store";
+import { usePlaybackPose, useStore } from "../store";
 
 type DragState =
   | {
@@ -58,7 +58,8 @@ type DragState =
 
 export function Viewport() {
   const { state, dispatch } = useStore();
-  const anim = useActiveAnimation();
+  const pose = usePlaybackPose();
+  const anim = pose.animation;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const cam = useCallback((): ViewCamera => {
@@ -95,14 +96,18 @@ export function Viewport() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       drawScene(ctx, state.project, {
-        time: state.time,
-        useAnimation: state.mode === "animate",
+        time: pose.time,
+        useAnimation: pose.useAnimation,
         showGrid: state.showGrid,
         showBones: state.showBones,
         showCamera: state.showCamera,
-        onionSkin: state.onionSkin && state.mode === "animate",
+        onionSkin:
+          state.onionSkin &&
+          pose.useAnimation &&
+          state.playMode === "animation",
         selectionId: state.selection?.id ?? null,
         selectionKind: state.selection?.kind ?? null,
+        animation: pose.animation,
         cam: {
           zoom: state.zoom,
           panX: state.panX,
@@ -128,7 +133,7 @@ export function Viewport() {
       ro.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [state]);
+  }, [state, pose]);
 
   const toWorld = (e: React.PointerEvent) => {
     const canvas = canvasRef.current!;
@@ -140,11 +145,14 @@ export function Viewport() {
     const canvas = canvasRef.current!;
     canvas.setPointerCapture(e.pointerId);
     const world = toWorld(e);
-    const useAnim = state.mode === "animate";
+    if (state.playMode === "composition") return;
+    const layerLocked = (layerId: string) =>
+      state.project.layers.find((l) => l.id === layerId)?.locked;
+    const useAnim = pose.useAnimation;
     const worldMap = computeWorldTransforms(
       state.project.bones,
       anim,
-      state.time,
+      pose.time,
       useAnim,
     );
 
@@ -185,18 +193,28 @@ export function Viewport() {
       return;
     }
 
-    const boneId = hitTestBone(worldMap, state.project.bones, world.x, world.y, 12);
+    const visibleBones = state.project.bones.filter((b) => {
+      const layer = state.project.layers.find((l) => l.id === b.layerId);
+      return layer?.visible !== false && !layer?.locked;
+    });
+    const visibleSprites = state.project.sprites.filter((s) => {
+      const layer = state.project.layers.find((l) => l.id === s.layerId);
+      return layer?.visible !== false && !layer?.locked && s.visible;
+    });
+    const boneId = hitTestBone(worldMap, visibleBones, world.x, world.y, 12);
     const spriteId = hitTestSprite(
-      state.project.sprites,
+      visibleSprites,
       worldMap,
       anim,
-      state.time,
+      pose.time,
       useAnim,
       world.x,
       world.y,
     );
 
     if (boneId) {
+      const bone = state.project.bones.find((b) => b.id === boneId);
+      if (bone && layerLocked(bone.layerId)) return;
       dispatch({ type: "SELECT", selection: { kind: "bone", id: boneId } });
       dispatch({ type: "PUSH_HISTORY" });
       const w = worldMap.get(boneId)!;
@@ -470,8 +488,12 @@ export function Viewport() {
         onContextMenu={(e) => e.preventDefault()}
       />
       <div className="viewport-hint">
-        {state.mode === "setup" ? "Режим скелета" : "Режим анимации"} ·{" "}
-        {toolLabel(state.tool)} · {Math.round(state.zoom * 100)}%
+        {state.playMode === "composition"
+          ? `Мультик${pose.clipLabel ? ` · ${pose.clipLabel}` : ""}`
+          : state.mode === "setup"
+            ? "Режим скелета"
+            : "Режим анимации"}{" "}
+        · {toolLabel(state.tool)} · {Math.round(state.zoom * 100)}%
       </div>
     </div>
   );

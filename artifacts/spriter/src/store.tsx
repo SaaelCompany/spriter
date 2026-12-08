@@ -8,15 +8,26 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import {
+  bakeComposition,
+  compositionDuration,
+  getActiveComposition,
+  resolveCompositionTime,
+} from "./engine/composition";
 import { sampleBoneTrack, upsertKey } from "./engine/interpolate";
 import { uid } from "./engine/math";
+import { migrateProject } from "./engine/migrate";
 import { createSampleProject } from "./engine/sample";
 import type {
   Animation,
   Bone,
   BoneKeyframe,
+  Composition,
   CurveType,
   EditMode,
+  Layer,
+  LeftTab,
+  PlayMode,
   Project,
   Selection,
   SpriteSlot,
@@ -24,13 +35,15 @@ import type {
   Transform,
 } from "./types";
 
-const STORAGE_KEY = "bonetoon-project-v3";
+const STORAGE_KEY = "bonetoon-project-v4";
 
 export type EditorState = {
   project: Project;
   selection: Selection;
   tool: Tool;
   mode: EditMode;
+  playMode: PlayMode;
+  leftTab: LeftTab;
   time: number;
   playing: boolean;
   autoKey: boolean;
@@ -54,6 +67,8 @@ type Action =
   | { type: "SELECT"; selection: Selection }
   | { type: "SET_TOOL"; tool: Tool }
   | { type: "SET_MODE"; mode: EditMode }
+  | { type: "SET_PLAY_MODE"; playMode: PlayMode }
+  | { type: "SET_LEFT_TAB"; tab: LeftTab }
   | { type: "SET_TIME"; time: number }
   | { type: "SET_PLAYING"; playing: boolean }
   | { type: "TOGGLE"; key: "autoKey" | "onionSkin" | "showGrid" | "showBones" | "showCamera" | "snap" }
@@ -82,9 +97,30 @@ type Action =
   | { type: "RENAME_ANIMATION"; id: string; name: string }
   | { type: "SET_DURATION"; duration: number }
   | { type: "INSERT_BONE_KEY" }
-  | { type: "ADD_IMAGE"; name: string; dataUrl: string; width: number; height: number; spriteId?: string }
+  | {
+      type: "ADD_IMAGE";
+      name: string;
+      dataUrl: string;
+      width: number;
+      height: number;
+      spriteId?: string;
+      asBackground?: boolean;
+    }
   | { type: "RENAME_PROJECT"; name: string }
-  | { type: "PUSH_HISTORY" };
+  | { type: "PUSH_HISTORY" }
+  | { type: "SET_ACTIVE_LAYER"; id: string }
+  | { type: "ADD_LAYER"; name?: string }
+  | { type: "UPDATE_LAYER"; id: string; patch: Partial<Layer> }
+  | { type: "DELETE_LAYER"; id: string }
+  | { type: "MOVE_LAYER"; id: string; direction: -1 | 1 }
+  | { type: "SET_COMPOSITION"; id: string }
+  | { type: "ADD_COMPOSITION" }
+  | { type: "RENAME_COMPOSITION"; id: string; name: string }
+  | { type: "PATCH_COMPOSITION"; id: string; patch: Partial<Composition> }
+  | { type: "ADD_CLIP"; animationId: string }
+  | { type: "REMOVE_CLIP"; clipId: string }
+  | { type: "MOVE_CLIP"; clipId: string; direction: -1 | 1 }
+  | { type: "BAKE_COMPOSITION" };
 
 function cloneProject(p: Project): Project {
   return structuredClone(p);
@@ -131,14 +167,18 @@ function ensureBoneKey(
   });
 }
 
+function withComp(project: Project, comp: Composition): Project {
+  return {
+    ...project,
+    compositions: project.compositions.map((c) => (c.id === comp.id ? comp : c)),
+  };
+}
+
 function initialState(): EditorState {
   let project = createSampleProject();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Project;
-      if (parsed?.version === 1 && Array.isArray(parsed.bones)) project = parsed;
-    }
+    if (raw) project = migrateProject(JSON.parse(raw));
   } catch {
     /* ignore */
   }
@@ -147,6 +187,8 @@ function initialState(): EditorState {
     selection: null,
     tool: "select",
     mode: "animate",
+    playMode: "animation",
+    leftTab: "hierarchy",
     time: 0,
     playing: false,
     autoKey: true,
@@ -172,7 +214,7 @@ function reducer(state: EditorState, action: Action): EditorState {
       return {
         ...state,
         ...(action.pushHistory === false ? {} : pushPast(state)),
-        project: action.project,
+        project: migrateProject(action.project),
         selection: null,
         time: 0,
         playing: false,
@@ -205,6 +247,10 @@ function reducer(state: EditorState, action: Action): EditorState {
       return { ...state, tool: action.tool };
     case "SET_MODE":
       return { ...state, mode: action.mode, playing: false };
+    case "SET_PLAY_MODE":
+      return { ...state, playMode: action.playMode, time: 0, playing: false };
+    case "SET_LEFT_TAB":
+      return { ...state, leftTab: action.tab };
     case "SET_TIME":
       return { ...state, time: Math.max(0, action.time) };
     case "SET_PLAYING":
@@ -227,6 +273,7 @@ function reducer(state: EditorState, action: Action): EditorState {
     case "SET_ANIMATION":
       return {
         ...state,
+        playMode: "animation",
         project: { ...state.project, activeAnimationId: action.id },
         time: 0,
         playing: false,
@@ -245,6 +292,7 @@ function reducer(state: EditorState, action: Action): EditorState {
       return {
         ...state,
         ...pushPast(state),
+        playMode: "animation",
         project: {
           ...state.project,
           animations: [...state.project.animations, anim],
@@ -276,8 +324,14 @@ function reducer(state: EditorState, action: Action): EditorState {
       };
     }
     case "UPDATE_BONE": {
-      const hist =
-        action.recordHistory === false ? {} : pushPast(state);
+      if (state.playMode === "composition") return state;
+      const layer = state.project.layers.find(
+        (l) =>
+          l.id ===
+          state.project.bones.find((b) => b.id === action.id)?.layerId,
+      );
+      if (layer?.locked) return state;
+      const hist = action.recordHistory === false ? {} : pushPast(state);
       let project = {
         ...state.project,
         bones: state.project.bones.map((b) => {
@@ -315,8 +369,8 @@ function reducer(state: EditorState, action: Action): EditorState {
       return { ...state, ...hist, project };
     }
     case "UPDATE_SPRITE": {
-      const hist =
-        action.recordHistory === false ? {} : pushPast(state);
+      if (state.playMode === "composition") return state;
+      const hist = action.recordHistory === false ? {} : pushPast(state);
       return {
         ...state,
         ...hist,
@@ -333,7 +387,7 @@ function reducer(state: EditorState, action: Action): EditorState {
         },
       };
     }
-    case "PATCH_ANIMATION": {
+    case "PATCH_ANIMATION":
       return {
         ...state,
         ...pushPast(state),
@@ -344,7 +398,6 @@ function reducer(state: EditorState, action: Action): EditorState {
           ),
         },
       };
-    }
     case "ADD_BONE": {
       const dx = action.tipX - action.x;
       const dy = action.tipY - action.y;
@@ -353,25 +406,21 @@ function reducer(state: EditorState, action: Action): EditorState {
       const parent = action.parentId
         ? state.project.bones.find((b) => b.id === action.parentId)
         : null;
-      let localX = action.x;
-      let localY = action.y;
-      let localRot = rotation;
-      if (parent) {
-        // Approximate: store world-ish offset; refine via parent world would be better in UI
-        localX = length > 0 ? parent.length : 0;
-        localY = 0;
-        localRot = rotation;
-      }
+      const layerId =
+        parent?.layerId ??
+        state.project.activeLayerId ??
+        state.project.layers[0]?.id;
       const bone: Bone = {
         id: uid("bone"),
         name: `Кость ${state.project.bones.length + 1}`,
         parentId: action.parentId,
+        layerId,
         length,
         color: "#d4a574",
         rest: {
-          x: parent ? parent.length : localX,
-          y: parent ? 0 : localY,
-          rotation: localRot,
+          x: parent ? parent.length : action.x,
+          y: parent ? 0 : action.y,
+          rotation,
           scaleX: 1,
           scaleY: 1,
         },
@@ -389,6 +438,10 @@ function reducer(state: EditorState, action: Action): EditorState {
         id: uid("spr"),
         name: `Спрайт ${state.project.sprites.length + 1}`,
         boneId: action.boneId,
+        layerId:
+          (action.boneId
+            ? state.project.bones.find((b) => b.id === action.boneId)?.layerId
+            : null) ?? state.project.activeLayerId,
         imageId: null,
         fill: "#7eb8a4",
         width: 48,
@@ -412,7 +465,10 @@ function reducer(state: EditorState, action: Action): EditorState {
       if (state.selection.kind === "bone") {
         const id = state.selection.id;
         const bone = state.project.bones.find((b) => b.id === id);
-        if (!bone || bone.parentId === null && state.project.bones.length === 1) return state;
+        if (!bone || (bone.parentId === null && state.project.bones.filter((b) => b.layerId === bone.layerId && !b.parentId).length <= 1 && state.project.bones.length === 1)) {
+          if (!bone?.parentId && state.project.bones.length <= 1) return state;
+        }
+        if (!bone) return state;
         const removeIds = new Set<string>([id]);
         const queue = [id];
         while (queue.length) {
@@ -425,6 +481,7 @@ function reducer(state: EditorState, action: Action): EditorState {
           }
         }
         const bones = state.project.bones.filter((b) => !removeIds.has(b.id));
+        if (!bones.length) return state;
         const sprites = state.project.sprites.map((s) =>
           s.boneId && removeIds.has(s.boneId) ? { ...s, boneId: null } : s,
         );
@@ -457,6 +514,7 @@ function reducer(state: EditorState, action: Action): EditorState {
       };
     }
     case "INSERT_BONE_KEY": {
+      if (state.playMode === "composition") return state;
       if (state.selection?.kind !== "bone") return state;
       const bone = state.project.bones.find((b) => b.id === state.selection!.id);
       if (!bone) return state;
@@ -499,12 +557,38 @@ function reducer(state: EditorState, action: Action): EditorState {
               }
             : s,
         );
+      } else if (action.asBackground) {
+        const bg =
+          state.project.layers.find((l) => l.kind === "background") ??
+          state.project.layers[0];
+        const spr: SpriteSlot = {
+          id: uid("spr"),
+          name: action.name || "Фон",
+          boneId: null,
+          layerId: bg.id,
+          imageId: image.id,
+          fill: "#7eb8da",
+          width: Math.max(action.width, state.project.camera.width),
+          height: Math.max(action.height, state.project.camera.height),
+          pivotX: 0.5,
+          pivotY: 0.5,
+          local: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+          zIndex: -10,
+          visible: true,
+        };
+        sprites = [...sprites, spr];
+        selection = { kind: "sprite", id: spr.id };
       } else {
         const boneId = state.selection?.kind === "bone" ? state.selection.id : null;
+        const layerId =
+          (boneId
+            ? state.project.bones.find((b) => b.id === boneId)?.layerId
+            : null) ?? state.project.activeLayerId;
         const spr: SpriteSlot = {
           id: uid("spr"),
           name: action.name,
           boneId,
+          layerId,
           imageId: image.id,
           fill: "#cccccc",
           width: action.width,
@@ -527,6 +611,204 @@ function reducer(state: EditorState, action: Action): EditorState {
           sprites,
         },
         selection,
+      };
+    }
+    case "SET_ACTIVE_LAYER":
+      return {
+        ...state,
+        project: { ...state.project, activeLayerId: action.id },
+      };
+    case "ADD_LAYER": {
+      const maxOrder = Math.max(0, ...state.project.layers.map((l) => l.order));
+      const layer: Layer = {
+        id: uid("layer"),
+        name: action.name ?? `Слой ${state.project.layers.length + 1}`,
+        order: maxOrder + 1,
+        visible: true,
+        locked: false,
+        opacity: 1,
+        kind: "content",
+      };
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          layers: [...state.project.layers, layer],
+          activeLayerId: layer.id,
+        },
+        leftTab: "layers",
+      };
+    }
+    case "UPDATE_LAYER":
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          layers: state.project.layers.map((l) =>
+            l.id === action.id ? { ...l, ...action.patch } : l,
+          ),
+        },
+      };
+    case "DELETE_LAYER": {
+      if (state.project.layers.length <= 1) return state;
+      const fallback =
+        state.project.layers.find((l) => l.id !== action.id)?.id ??
+        state.project.layers[0].id;
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          layers: state.project.layers.filter((l) => l.id !== action.id),
+          activeLayerId:
+            state.project.activeLayerId === action.id
+              ? fallback
+              : state.project.activeLayerId,
+          bones: state.project.bones.map((b) =>
+            b.layerId === action.id ? { ...b, layerId: fallback } : b,
+          ),
+          sprites: state.project.sprites.map((s) =>
+            s.layerId === action.id ? { ...s, layerId: fallback } : s,
+          ),
+        },
+      };
+    }
+    case "MOVE_LAYER": {
+      const sorted = [...state.project.layers].sort((a, b) => a.order - b.order);
+      const idx = sorted.findIndex((l) => l.id === action.id);
+      const swapIdx = idx + action.direction;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return state;
+      const a = sorted[idx];
+      const b = sorted[swapIdx];
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          layers: state.project.layers.map((l) => {
+            if (l.id === a.id) return { ...l, order: b.order };
+            if (l.id === b.id) return { ...l, order: a.order };
+            return l;
+          }),
+        },
+      };
+    }
+    case "SET_COMPOSITION":
+      return {
+        ...state,
+        playMode: "composition",
+        project: { ...state.project, activeCompositionId: action.id },
+        time: 0,
+        playing: false,
+        leftTab: "montage",
+      };
+    case "ADD_COMPOSITION": {
+      const id = uid("comp");
+      const comp: Composition = {
+        id,
+        name: `Мультик ${state.project.compositions.length + 1}`,
+        clips: [
+          {
+            id: uid("clip"),
+            animationId: state.project.activeAnimationId,
+          },
+        ],
+        loop: true,
+      };
+      return {
+        ...state,
+        ...pushPast(state),
+        playMode: "composition",
+        project: {
+          ...state.project,
+          compositions: [...state.project.compositions, comp],
+          activeCompositionId: id,
+        },
+        time: 0,
+        leftTab: "montage",
+      };
+    }
+    case "RENAME_COMPOSITION":
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          compositions: state.project.compositions.map((c) =>
+            c.id === action.id ? { ...c, name: action.name } : c,
+          ),
+        },
+      };
+    case "PATCH_COMPOSITION":
+      return {
+        ...state,
+        ...pushPast(state),
+        project: {
+          ...state.project,
+          compositions: state.project.compositions.map((c) =>
+            c.id === action.id ? { ...c, ...action.patch } : c,
+          ),
+        },
+      };
+    case "ADD_CLIP": {
+      const comp = getActiveComposition(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withComp(state.project, {
+          ...comp,
+          clips: [
+            ...comp.clips,
+            { id: uid("clip"), animationId: action.animationId },
+          ],
+        }),
+        playMode: "composition",
+        leftTab: "montage",
+      };
+    }
+    case "REMOVE_CLIP": {
+      const comp = getActiveComposition(state.project);
+      if (comp.clips.length <= 1) return state;
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withComp(state.project, {
+          ...comp,
+          clips: comp.clips.filter((c) => c.id !== action.clipId),
+        }),
+      };
+    }
+    case "MOVE_CLIP": {
+      const comp = getActiveComposition(state.project);
+      const idx = comp.clips.findIndex((c) => c.id === action.clipId);
+      const swapIdx = idx + action.direction;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= comp.clips.length) return state;
+      const clips = [...comp.clips];
+      const tmp = clips[idx];
+      clips[idx] = clips[swapIdx];
+      clips[swapIdx] = tmp;
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withComp(state.project, { ...comp, clips }),
+      };
+    }
+    case "BAKE_COMPOSITION": {
+      const comp = getActiveComposition(state.project);
+      const baked = bakeComposition(state.project, comp);
+      return {
+        ...state,
+        ...pushPast(state),
+        playMode: "animation",
+        project: {
+          ...state.project,
+          animations: [...state.project.animations, baked],
+          activeAnimationId: baked.id,
+        },
+        time: 0,
+        playing: false,
       };
     }
     default:
@@ -564,12 +846,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const tick = (now: number) => {
       const dt = now - last;
       last = now;
-      const anim = activeAnim(stateRef.current.project);
-      const duration = anim.duration;
-      let next = stateRef.current.time + dt;
+      const s = stateRef.current;
+      let duration: number;
+      let loop: boolean;
+      if (s.playMode === "composition") {
+        const comp = getActiveComposition(s.project);
+        duration = compositionDuration(s.project, comp);
+        loop = comp.loop;
+      } else {
+        const anim = activeAnim(s.project);
+        duration = anim.duration;
+        loop = anim.loop;
+      }
+      let next = s.time + dt;
       if (next > duration) {
-        next = anim.loop ? next % duration : duration;
-        if (!anim.loop) {
+        next = loop ? next % duration : duration;
+        if (!loop) {
           dispatch({ type: "SET_PLAYING", playing: false });
           dispatch({ type: "SET_TIME", time: duration });
           return;
@@ -600,8 +892,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const loadProjectFile = useCallback(async (file: File) => {
     const text = await file.text();
-    const parsed = JSON.parse(text) as Project;
-    if (parsed.version !== 1) throw new Error("Неподдерживаемый формат");
+    const parsed = migrateProject(JSON.parse(text));
     dispatch({ type: "SET_PROJECT", project: parsed });
   }, []);
 
@@ -622,4 +913,34 @@ export function useStore() {
 export function useActiveAnimation(): Animation {
   const { state } = useStore();
   return activeAnim(state.project);
+}
+
+/** Pose used for viewport/export: single clip or resolved montage time. */
+export function usePlaybackPose(): {
+  animation: Animation;
+  time: number;
+  useAnimation: boolean;
+  duration: number;
+  clipLabel: string | null;
+} {
+  const { state } = useStore();
+  const anim = activeAnim(state.project);
+  if (state.playMode === "composition") {
+    const comp = getActiveComposition(state.project);
+    const resolved = resolveCompositionTime(state.project, comp, state.time);
+    return {
+      animation: resolved?.animation ?? anim,
+      time: resolved?.localTime ?? 0,
+      useAnimation: true,
+      duration: compositionDuration(state.project, comp),
+      clipLabel: resolved?.animation.name ?? null,
+    };
+  }
+  return {
+    animation: anim,
+    time: state.time,
+    useAnimation: state.mode === "animate",
+    duration: anim.duration,
+    clipLabel: null,
+  };
 }

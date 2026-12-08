@@ -5,6 +5,7 @@ import {
   Grid3x3,
   Hand,
   ImagePlus,
+  Image as ImageIcon,
   Move,
   Redo2,
   RotateCcw,
@@ -24,6 +25,7 @@ export function Toolbar() {
   const { state, dispatch, downloadProject, loadProjectFile } = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
+  const bgRef = useRef<HTMLInputElement>(null);
 
   const setTool = (tool: Tool) => dispatch({ type: "SET_TOOL", tool });
 
@@ -117,6 +119,16 @@ export function Toolbar() {
         <ToolBtn onClick={() => imageRef.current?.click()} tip="Импорт спрайта">
           <ImagePlus size={16} />
         </ToolBtn>
+        <ToolBtn onClick={() => bgRef.current?.click()} tip="Добавить фон">
+          <ImageIcon size={16} />
+        </ToolBtn>
+        <ToolBtn
+          active={state.leftTab === "layers"}
+          onClick={() => dispatch({ type: "SET_LEFT_TAB", tab: "layers" })}
+          tip="Слои"
+        >
+          <Layers size={16} />
+        </ToolBtn>
         <ToolBtn onClick={() => fileRef.current?.click()} tip="Открыть проект">
           <FolderOpen size={16} />
         </ToolBtn>
@@ -171,6 +183,28 @@ export function Toolbar() {
             spriteId:
               state.selection?.kind === "sprite" ? state.selection.id : undefined,
           });
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={bgRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const dataUrl = await readFile(file);
+          const dims = await imageSize(dataUrl);
+          dispatch({
+            type: "ADD_IMAGE",
+            name: file.name.replace(/\.[^.]+$/, "") || "Фон",
+            dataUrl,
+            width: dims.w,
+            height: dims.h,
+            asBackground: true,
+          });
+          dispatch({ type: "SET_LEFT_TAB", tab: "layers" });
           e.target.value = "";
         }}
       />

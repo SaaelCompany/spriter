@@ -1,25 +1,41 @@
-import {
-  Pause,
-  Play,
-  SkipBack,
-  Diamond,
-} from "lucide-react";
+import { Diamond, Pause, Play, SkipBack } from "lucide-react";
 import { useMemo, useRef } from "react";
-import { useActiveAnimation, useStore } from "../store";
+import {
+  buildClipWindows,
+  compositionDuration,
+  getActiveComposition,
+} from "../engine/composition";
+import { useActiveAnimation, usePlaybackPose, useStore } from "../store";
 
 export function Timeline() {
   const { state, dispatch } = useStore();
   const anim = useActiveAnimation();
+  const pose = usePlaybackPose();
   const trackRef = useRef<HTMLDivElement>(null);
+  const isComp = state.playMode === "composition";
+  const comp = getActiveComposition(state.project);
+  const duration = isComp
+    ? compositionDuration(state.project, comp)
+    : anim.duration;
+  const windows = useMemo(
+    () => (isComp ? buildClipWindows(state.project, comp) : []),
+    [isComp, state.project, comp],
+  );
 
   const tracks = useMemo(() => {
-    const rows: { id: string; name: string; times: number[]; kind: "bone" | "sprite" }[] = [];
+    if (isComp) return [];
+    const rows: {
+      id: string;
+      name: string;
+      times: number[];
+      kind: "bone" | "sprite";
+    }[] = [];
     for (const bone of state.project.bones) {
       const keys = anim.boneTracks[bone.id] ?? [];
-      if (!keys.length && state.selection?.kind === "bone" && state.selection.id !== bone.id) {
-        continue;
-      }
-      if (keys.length || (state.selection?.kind === "bone" && state.selection.id === bone.id)) {
+      if (
+        keys.length ||
+        (state.selection?.kind === "bone" && state.selection.id === bone.id)
+      ) {
         rows.push({
           id: bone.id,
           name: bone.name,
@@ -28,29 +44,44 @@ export function Timeline() {
         });
       }
     }
-    // Always show selected bone even without keys
-    if (state.selection?.kind === "bone" && !rows.some((r) => r.id === state.selection!.id)) {
-      const bone = state.project.bones.find((b) => b.id === state.selection!.id);
-      if (bone) rows.unshift({ id: bone.id, name: bone.name, times: [], kind: "bone" });
-    }
-    // Limit clutter: prefer bones with keys, max 12
     const withKeys = rows.filter((r) => r.times.length);
     const selected = rows.filter((r) => r.id === state.selection?.id);
-    const merged = [...selected, ...withKeys.filter((r) => r.id !== state.selection?.id)].slice(0, 12);
-    return merged.length ? merged : rows.slice(0, 8);
-  }, [anim, state.project.bones, state.selection]);
+    return [
+      ...selected,
+      ...withKeys.filter((r) => r.id !== state.selection?.id),
+    ].slice(0, 12);
+  }, [anim, isComp, state.project.bones, state.selection]);
 
   const scrub = (clientX: number) => {
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const t = ((clientX - rect.left) / rect.width) * anim.duration;
-    dispatch({ type: "SET_TIME", time: Math.max(0, Math.min(anim.duration, t)) });
+    const t = ((clientX - rect.left) / rect.width) * duration;
+    dispatch({
+      type: "SET_TIME",
+      time: Math.max(0, Math.min(duration, t)),
+    });
   };
 
   return (
     <div className="timeline">
       <div className="timeline-transport">
+        <button
+          className={`chip ${!isComp ? "active" : ""}`}
+          onClick={() =>
+            dispatch({ type: "SET_PLAY_MODE", playMode: "animation" })
+          }
+        >
+          Клип
+        </button>
+        <button
+          className={`chip ${isComp ? "active" : ""}`}
+          onClick={() =>
+            dispatch({ type: "SET_PLAY_MODE", playMode: "composition" })
+          }
+        >
+          Мультик
+        </button>
         <button
           className="icon-btn"
           title="В начало"
@@ -70,53 +101,82 @@ export function Timeline() {
         <button
           className="icon-btn"
           title="Ключ на кости"
-          disabled={state.selection?.kind !== "bone" || state.mode !== "animate"}
+          disabled={
+            isComp ||
+            state.selection?.kind !== "bone" ||
+            state.mode !== "animate"
+          }
           onClick={() => dispatch({ type: "INSERT_BONE_KEY" })}
         >
           <Diamond size={16} />
         </button>
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={state.autoKey}
-            onChange={() => dispatch({ type: "TOGGLE", key: "autoKey" })}
-          />
-          Auto-Key
-        </label>
+        {!isComp && (
+          <label className="chk">
+            <input
+              type="checkbox"
+              checked={state.autoKey}
+              onChange={() => dispatch({ type: "TOGGLE", key: "autoKey" })}
+            />
+            Auto-Key
+          </label>
+        )}
         <div className="time-readout">
           <span>{(state.time / 1000).toFixed(2)}s</span>
-          <span className="muted">/ {(anim.duration / 1000).toFixed(2)}s</span>
+          <span className="muted">/ {(duration / 1000).toFixed(2)}s</span>
+          {pose.clipLabel && isComp && (
+            <span className="muted"> · {pose.clipLabel}</span>
+          )}
         </div>
-        <label className="field-inline">
-          Длит.
-          <input
-            type="number"
-            min={100}
-            step={100}
-            value={anim.duration}
-            onChange={(e) =>
-              dispatch({ type: "SET_DURATION", duration: Number(e.target.value) })
-            }
-          />
-          мс
-        </label>
+        {!isComp && (
+          <label className="field-inline">
+            Длит.
+            <input
+              type="number"
+              min={100}
+              step={100}
+              value={anim.duration}
+              onChange={(e) =>
+                dispatch({
+                  type: "SET_DURATION",
+                  duration: Number(e.target.value),
+                })
+              }
+            />
+            мс
+          </label>
+        )}
       </div>
 
       <div className="timeline-body">
         <div className="timeline-labels">
-          {tracks.map((t) => (
-            <div
-              key={t.id}
-              className={`tl-label ${state.selection?.id === t.id ? "active" : ""}`}
-              onClick={() =>
-                dispatch({ type: "SELECT", selection: { kind: t.kind, id: t.id } })
-              }
-            >
-              {t.name}
-            </div>
-          ))}
-          {!tracks.length && (
-            <div className="tl-label muted">Нет ключей — подвигайте кость</div>
+          {isComp ? (
+            windows.map((w) => (
+              <div key={w.clipId} className="tl-label">
+                {w.index + 1}. {w.animation.name}
+              </div>
+            ))
+          ) : (
+            <>
+              {tracks.map((t) => (
+                <div
+                  key={t.id}
+                  className={`tl-label ${
+                    state.selection?.id === t.id ? "active" : ""
+                  }`}
+                  onClick={() =>
+                    dispatch({
+                      type: "SELECT",
+                      selection: { kind: t.kind, id: t.id },
+                    })
+                  }
+                >
+                  {t.name}
+                </div>
+              ))}
+              {!tracks.length && (
+                <div className="tl-label muted">Нет ключей — подвигайте кость</div>
+              )}
+            </>
           )}
         </div>
         <div
@@ -135,7 +195,7 @@ export function Timeline() {
         >
           <div className="tl-ruler">
             {Array.from({ length: 9 }, (_, i) => {
-              const t = (anim.duration * i) / 8;
+              const t = (duration * i) / 8;
               return (
                 <span key={i} style={{ left: `${(i / 8) * 100}%` }}>
                   {(t / 1000).toFixed(1)}
@@ -143,29 +203,42 @@ export function Timeline() {
               );
             })}
           </div>
-          {tracks.map((t) => (
-            <div key={t.id} className="tl-row">
-              {t.times.map((time) => (
-                <button
-                  key={`${t.id}-${time}`}
-                  className="tl-key"
-                  style={{ left: `${(time / anim.duration) * 100}%` }}
-                  title={`${(time / 1000).toFixed(2)}s`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    dispatch({ type: "SET_TIME", time });
-                    dispatch({
-                      type: "SELECT",
-                      selection: { kind: t.kind, id: t.id },
-                    });
-                  }}
-                />
+          {isComp
+            ? windows.map((w) => (
+                <div key={w.clipId} className="tl-row">
+                  <div
+                    className="tl-clip-block"
+                    style={{
+                      left: `${(w.start / duration) * 100}%`,
+                      width: `${((w.end - w.start) / duration) * 100}%`,
+                    }}
+                    title={w.animation.name}
+                  />
+                </div>
+              ))
+            : tracks.map((t) => (
+                <div key={t.id} className="tl-row">
+                  {t.times.map((time) => (
+                    <button
+                      key={`${t.id}-${time}`}
+                      className="tl-key"
+                      style={{ left: `${(time / duration) * 100}%` }}
+                      title={`${(time / 1000).toFixed(2)}s`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dispatch({ type: "SET_TIME", time });
+                        dispatch({
+                          type: "SELECT",
+                          selection: { kind: t.kind, id: t.id },
+                        });
+                      }}
+                    />
+                  ))}
+                </div>
               ))}
-            </div>
-          ))}
           <div
             className="tl-playhead"
-            style={{ left: `${(state.time / anim.duration) * 100}%` }}
+            style={{ left: `${(state.time / duration) * 100}%` }}
           />
         </div>
       </div>

@@ -10,10 +10,22 @@ export type Transform = {
   scaleY: number;
 };
 
+export type Layer = {
+  id: string;
+  name: string;
+  /** Lower draws further back */
+  order: number;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  kind: "background" | "content";
+};
+
 export type Bone = {
   id: string;
   name: string;
   parentId: string | null;
+  layerId: string;
   length: number;
   color: string;
   rest: Transform;
@@ -23,6 +35,7 @@ export type SpriteSlot = {
   id: string;
   name: string;
   boneId: string | null;
+  layerId: string;
   imageId: string | null;
   /** Procedural fallback fill when no image */
   fill: string;
@@ -64,19 +77,37 @@ export type Animation = {
   spriteTracks: Record<string, SpriteKeyframe[]>;
 };
 
+/** One clip in a cartoon montage (plays after previous clips). */
+export type CompositionClip = {
+  id: string;
+  animationId: string;
+};
+
+/** Ordered sequence of animations = a cartoon. */
+export type Composition = {
+  id: string;
+  name: string;
+  clips: CompositionClip[];
+  loop: boolean;
+};
+
 export type Camera = {
   width: number;
   height: number;
 };
 
 export type Project = {
-  version: 1;
+  version: 2;
   name: string;
+  layers: Layer[];
+  activeLayerId: string;
   bones: Bone[];
   sprites: SpriteSlot[];
   images: ImageAsset[];
   animations: Animation[];
   activeAnimationId: string;
+  compositions: Composition[];
+  activeCompositionId: string;
   camera: Camera;
 };
 
@@ -89,6 +120,9 @@ export type Tool =
   | "ik";
 
 export type EditMode = "setup" | "animate";
+
+/** Edit a single clip vs preview/edit the assembled cartoon. */
+export type PlayMode = "animation" | "composition";
 
 export type Selection =
   | { kind: "bone"; id: string }
@@ -104,3 +138,5 @@ export type WorldTransform = Transform & {
   tipX: number;
   tipY: number;
 };
+
+export type LeftTab = "hierarchy" | "layers" | "montage";
