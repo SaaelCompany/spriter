@@ -76,6 +76,52 @@ export type CameraKeyframe = {
   curve: CurveType;
 };
 
+/** Visemes for mouth swap / procedural lipsync. */
+export type MouthShape =
+  | "rest"
+  | "A"
+  | "E"
+  | "I"
+  | "O"
+  | "U"
+  | "M"
+  | "FV"
+  | "L"
+  | "WQ"
+  | "open";
+
+export type TimelineEvent = {
+  id: string;
+  time: number;
+  kind: "marker" | "lipsync" | "custom";
+  name: string;
+  mouthShape?: MouthShape;
+  /** Target mouth sprite; null/omit = auto (name contains «рот» / role mouth) */
+  spriteId?: string | null;
+  payload?: string;
+};
+
+export type AudioAsset = {
+  id: string;
+  name: string;
+  dataUrl: string;
+  duration: number;
+};
+
+export type AudioClip = {
+  id: string;
+  assetId: string;
+  name: string;
+  /** Placement on the timeline (ms) */
+  startTime: number;
+  /** Trim from asset start (ms) */
+  trimIn: number;
+  /** End trim from asset start; null = full remaining */
+  trimOut: number | null;
+  volume: number;
+  muted: boolean;
+};
+
 export type Animation = {
   id: string;
   name: string;
@@ -85,6 +131,8 @@ export type Animation = {
   boneTracks: Record<string, BoneKeyframe[]>;
   spriteTracks: Record<string, SpriteKeyframe[]>;
   cameraTrack: CameraKeyframe[];
+  audioClips: AudioClip[];
+  events: TimelineEvent[];
 };
 
 /** One clip in a cartoon montage (plays after previous clips). */
@@ -99,6 +147,8 @@ export type Composition = {
   name: string;
   clips: CompositionClip[];
   loop: boolean;
+  /** Bed music / VO spanning the whole montage */
+  audioClips: AudioClip[];
 };
 
 export type CameraTrackTarget =
@@ -139,6 +189,7 @@ export type Project = {
   bones: Bone[];
   sprites: SpriteSlot[];
   images: ImageAsset[];
+  audioAssets: AudioAsset[];
   animations: Animation[];
   activeAnimationId: string;
   compositions: Composition[];

@@ -1,10 +1,12 @@
 import type {
   Animation,
+  AudioClip,
   BoneKeyframe,
   CameraKeyframe,
   Composition,
   Project,
   SpriteKeyframe,
+  TimelineEvent,
 } from "../types";
 import { uid } from "./math";
 
@@ -94,6 +96,12 @@ export function bakeComposition(
   const boneTracks: Record<string, BoneKeyframe[]> = {};
   const spriteTracks: Record<string, SpriteKeyframe[]> = {};
   const cameraTrack: CameraKeyframe[] = [];
+  const audioClips: AudioClip[] = [];
+  const events: TimelineEvent[] = [];
+
+  for (const clip of composition.audioClips ?? []) {
+    audioClips.push({ ...clip, id: uid("aclip") });
+  }
 
   for (const w of windows) {
     for (const [boneId, keys] of Object.entries(w.animation.boneTracks)) {
@@ -107,6 +115,16 @@ export function bakeComposition(
     for (const k of w.animation.cameraTrack ?? []) {
       cameraTrack.push({ ...k, time: k.time + w.start });
     }
+    for (const a of w.animation.audioClips ?? []) {
+      audioClips.push({
+        ...a,
+        id: uid("aclip"),
+        startTime: a.startTime + w.start,
+      });
+    }
+    for (const e of w.animation.events ?? []) {
+      events.push({ ...e, id: uid("evt"), time: e.time + w.start });
+    }
   }
 
   for (const id of Object.keys(boneTracks)) {
@@ -116,6 +134,7 @@ export function bakeComposition(
     spriteTracks[id].sort((a, b) => a.time - b.time);
   }
   cameraTrack.sort((a, b) => a.time - b.time);
+  events.sort((a, b) => a.time - b.time);
 
   const fps = windows[0]?.animation.fps ?? 24;
   return {
@@ -127,5 +146,7 @@ export function bakeComposition(
     boneTracks,
     spriteTracks,
     cameraTrack,
+    audioClips,
+    events,
   };
 }

@@ -1,3 +1,4 @@
+import { AudioSync } from "./components/AudioSync";
 import { ExportPanel } from "./components/ExportPanel";
 import { Inspector } from "./components/Inspector";
 import { LeftSidebar } from "./components/LeftSidebar";
@@ -11,6 +12,7 @@ export default function App() {
   return (
     <StoreProvider>
       <Shortcuts />
+      <AudioSync />
       <div className="app-shell">
         <Toolbar />
         <div className="workspace">

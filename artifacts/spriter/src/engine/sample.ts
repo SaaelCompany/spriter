@@ -1,4 +1,5 @@
 import type { Animation, Bone, BoneKeyframe, Project, SpriteSlot } from "../types";
+import { createDemoSpeechAsset } from "./audio";
 import { defaultCamera } from "./camera";
 import { defaultLayers } from "./migrate";
 import { uid } from "./math";
@@ -217,6 +218,7 @@ export function createSampleProject(): Project {
     rThigh, rShin, rFoot,
   ];
 
+  let mouthSpr!: SpriteSlot;
   const sprites: SpriteSlot[] = [
     sprite("Небо", null, bgId, C.sky, 640, 360, { x: 0, y: -60, rotation: 0, scaleX: 1, scaleY: 1 }, -2),
     sprite("Земля", null, bgId, C.ground, 640, 160, { x: 0, y: 180, rotation: 0, scaleX: 1, scaleY: 1 }, -1),
@@ -225,7 +227,7 @@ export function createSampleProject(): Project {
     sprite("Голова", head.id, L, C.head, 54, 54, { x: 12, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 8, 0.5, 0.55),
     sprite("Глаз Л", head.id, L, C.eye, 7, 9, { x: 20, y: -11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
     sprite("Глаз П", head.id, L, C.eye, 7, 9, { x: 20, y: 11, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
-    sprite("Рот", head.id, L, C.mouth, 14, 5, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 9),
+    (mouthSpr = sprite("Рот", head.id, L, C.mouth, 14, 5, { x: 4, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 9)),
     sprite("Л.плечо", lShoulder.id, L, C.arm, 34, 16, { x: 18, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
     sprite("Л.рука", lArm.id, L, C.arm, 30, 14, { x: 16, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 5),
     sprite("Л.кисть", lHand.id, L, C.head, 16, 16, { x: 7, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, 6),
@@ -329,8 +331,11 @@ export function createSampleProject(): Project {
       { time: 500, x: 12, y: 28, rotation: -3, zoom: 1.08, curve: "easeInOut" },
       { time: 1000, x: 0, y: 40, rotation: 0, zoom: 1, curve: "easeInOut" },
     ],
+    audioClips: [],
+    events: [],
   };
 
+  const speech = createDemoSpeechAsset();
   const wave: Animation = {
     id: waveId,
     name: "Привет",
@@ -372,6 +377,31 @@ export function createSampleProject(): Project {
     },
     spriteTracks: {},
     cameraTrack: [],
+    audioClips: [
+      {
+        id: uid("aclip"),
+        assetId: speech.id,
+        name: "Реплика",
+        startTime: 40,
+        trimIn: 0,
+        trimOut: null,
+        volume: 0.9,
+        muted: false,
+      },
+    ],
+    events: [
+      { id: uid("evt"), time: 0, kind: "lipsync", name: "Покой", mouthShape: "rest", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 60, kind: "lipsync", name: "П", mouthShape: "M", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 140, kind: "lipsync", name: "р", mouthShape: "E", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 240, kind: "lipsync", name: "и", mouthShape: "I", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 360, kind: "lipsync", name: "в", mouthShape: "FV", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 480, kind: "marker", name: "Взмах", payload: "wave-peak" },
+      { id: uid("evt"), time: 520, kind: "lipsync", name: "е", mouthShape: "E", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 680, kind: "lipsync", name: "т", mouthShape: "M", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 820, kind: "lipsync", name: "!", mouthShape: "open", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 1050, kind: "lipsync", name: "Покой", mouthShape: "rest", spriteId: mouthSpr.id },
+      { id: uid("evt"), time: 480, kind: "custom", name: "SFX", payload: "whoosh" },
+    ],
   };
 
   const idle: Animation = {
@@ -394,6 +424,8 @@ export function createSampleProject(): Project {
     },
     spriteTracks: {},
     cameraTrack: [],
+    audioClips: [],
+    events: [],
   };
 
   const compId = uid("comp");
@@ -412,8 +444,9 @@ export function createSampleProject(): Project {
     bones,
     sprites,
     images: [],
+    audioAssets: [speech],
     animations: [walk, wave, idle],
-    activeAnimationId: walkId,
+    activeAnimationId: waveId,
     compositions: [
       {
         id: compId,
@@ -425,6 +458,7 @@ export function createSampleProject(): Project {
           { id: uid("clip"), animationId: walkId },
         ],
         loop: true,
+        audioClips: [],
       },
     ],
     activeCompositionId: compId,
@@ -451,6 +485,7 @@ export function createEmptyProject(): Project {
     bones: [root],
     sprites: [],
     images: [],
+    audioAssets: [],
     animations: [
       {
         id: animId,
@@ -461,6 +496,8 @@ export function createEmptyProject(): Project {
         boneTracks: {},
         spriteTracks: {},
         cameraTrack: [],
+        audioClips: [],
+        events: [],
       },
     ],
     activeAnimationId: animId,
@@ -470,6 +507,7 @@ export function createEmptyProject(): Project {
         name: "Мультик 1",
         clips: [{ id: uid("clip"), animationId: animId }],
         loop: true,
+        audioClips: [],
       },
     ],
     activeCompositionId: compId,

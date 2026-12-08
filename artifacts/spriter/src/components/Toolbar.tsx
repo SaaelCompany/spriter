@@ -6,6 +6,7 @@ import {
   Hand,
   ImagePlus,
   Image as ImageIcon,
+  Mic,
   Move,
   Redo2,
   RotateCcw,
@@ -17,6 +18,7 @@ import {
   Layers,
 } from "lucide-react";
 import { useRef } from "react";
+import { readAudioFile } from "../engine/audio";
 import { createEmptyProject, createSampleProject } from "../engine/sample";
 import { useStore } from "../store";
 import type { Tool } from "../types";
@@ -26,6 +28,7 @@ export function Toolbar() {
   const fileRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
   const bgRef = useRef<HTMLInputElement>(null);
+  const audioRef = useRef<HTMLInputElement>(null);
 
   const setTool = (tool: Tool) => dispatch({ type: "SET_TOOL", tool });
 
@@ -138,6 +141,9 @@ export function Toolbar() {
         <ToolBtn onClick={() => bgRef.current?.click()} tip="Добавить фон">
           <ImageIcon size={16} />
         </ToolBtn>
+        <ToolBtn onClick={() => audioRef.current?.click()} tip="Импорт аудио">
+          <Mic size={16} />
+        </ToolBtn>
         <ToolBtn
           active={state.leftTab === "layers"}
           onClick={() => dispatch({ type: "SET_LEFT_TAB", tab: "layers" })}
@@ -221,6 +227,23 @@ export function Toolbar() {
             asBackground: true,
           });
           dispatch({ type: "SET_LEFT_TAB", tab: "layers" });
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={audioRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+        hidden
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          try {
+            const asset = await readAudioFile(file);
+            dispatch({ type: "ADD_AUDIO_ASSET", asset, placeOnTimeline: true });
+          } catch (err) {
+            console.error(err);
+          }
           e.target.value = "";
         }}
       />

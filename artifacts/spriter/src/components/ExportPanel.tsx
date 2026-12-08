@@ -1,5 +1,6 @@
-import { Film, Image } from "lucide-react";
+import { Film, Image, Volume2 } from "lucide-react";
 import { useState } from "react";
+import { recordWebmWithAudio } from "../engine/audio";
 import {
   compositionDuration,
   getActiveComposition,
@@ -62,7 +63,7 @@ export function ExportPanel() {
     }
   };
 
-  const exportWebm = async () => {
+  const exportWebmSilent = async () => {
     setBusy(true);
     setStatus("Запись WebM…");
     try {
@@ -94,12 +95,7 @@ export function ExportPanel() {
       }
       recorder.stop();
       const blob = await done;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${state.project.name}.webm`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `${state.project.name}.webm`);
       setStatus(
         state.playMode === "composition"
           ? "WebM мультика сохранён"
@@ -112,17 +108,61 @@ export function ExportPanel() {
     }
   };
 
+  const exportWebmWithSound = async () => {
+    setBusy(true);
+    setStatus("Запись WebM + звук…");
+    try {
+      const src = exportSource();
+      const canvas = document.createElement("canvas");
+      const blob = await recordWebmWithAudio({
+        project: state.project,
+        playMode: state.playMode,
+        animation: anim,
+        durationMs: src.duration,
+        fps: src.fps,
+        canvas,
+        drawFrame: (globalTimeMs) => {
+          const { time, animation } = src.resolve(globalTimeMs);
+          drawExportFrame(canvas, state.project, time, animation);
+        },
+        onProgress: (r) => setStatus(`Запись WebM + звук… ${Math.round(r * 100)}%`),
+      });
+      downloadBlob(blob, `${state.project.name}_audio.webm`);
+      setStatus(
+        state.playMode === "composition"
+          ? "WebM мультика со звуком сохранён"
+          : "WebM со звуком сохранён",
+      );
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Ошибка экспорта со звуком");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="export-bar">
       <button className="chip" disabled={busy} onClick={exportPngSequence}>
         <Image size={14} /> PNG кадры
       </button>
-      <button className="chip" disabled={busy} onClick={exportWebm}>
+      <button className="chip" disabled={busy} onClick={exportWebmSilent}>
         <Film size={14} /> WebM
+      </button>
+      <button className="chip" disabled={busy} onClick={exportWebmWithSound}>
+        <Volume2 size={14} /> WebM + звук
       </button>
       {status && <span className="muted tiny">{status}</span>}
     </div>
   );
+}
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function wait(ms: number) {

@@ -11,6 +11,7 @@ type LegacyProject = {
   name?: string;
   camera?: Partial<Project["camera"]>;
   images?: Project["images"];
+  audioAssets?: Project["audioAssets"];
   layers?: Layer[];
   activeLayerId?: string;
   compositions?: Composition[];
@@ -56,6 +57,8 @@ function normalizeAnimation(a: Partial<Animation> & { id?: string }): Animation 
     boneTracks: a.boneTracks ?? {},
     spriteTracks: a.spriteTracks ?? {},
     cameraTrack: a.cameraTrack ?? [],
+    audioClips: a.audioClips ?? [],
+    events: a.events ?? [],
   };
 }
 
@@ -114,7 +117,7 @@ export function migrateProject(raw: unknown): Project {
         }),
       ]);
 
-  const compositions: Composition[] = data.compositions?.length
+  const compositions: Composition[] = (data.compositions?.length
     ? data.compositions
     : [
         {
@@ -125,8 +128,13 @@ export function migrateProject(raw: unknown): Project {
             animationId: a.id,
           })),
           loop: true,
+          audioClips: [],
         },
-      ];
+      ]
+  ).map((c) => ({
+    ...c,
+    audioClips: c.audioClips ?? [],
+  }));
 
   const baseCam = defaultCamera();
   const camera = {
@@ -153,6 +161,7 @@ export function migrateProject(raw: unknown): Project {
     bones,
     sprites,
     images: data.images ?? [],
+    audioAssets: data.audioAssets ?? [],
     animations,
     activeAnimationId: data.activeAnimationId ?? animations[0].id,
     compositions,

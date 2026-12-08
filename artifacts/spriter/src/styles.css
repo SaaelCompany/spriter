@@ -485,10 +485,28 @@ button {
 .timeline {
   border-top: 1px solid var(--line);
   background: linear-gradient(180deg, #1a221e, #151c19);
-  height: min(220px, 28vh);
-  min-height: 150px;
+  height: min(280px, 34vh);
+  min-height: 180px;
   display: grid;
   grid-template-rows: auto 1fr;
+}
+
+.tl-audio-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.tl-select {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 0.75rem;
+  max-width: 120px;
 }
 
 .timeline-transport {
@@ -613,6 +631,15 @@ button {
   color: var(--focus);
 }
 
+.tl-label-fixed {
+  gap: 6px;
+  color: var(--muted);
+  cursor: default;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .timeline-tracks {
   position: relative;
   overflow: auto;
@@ -645,6 +672,104 @@ button {
   position: relative;
   height: 28px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.tl-row-audio {
+  height: 30px;
+  background: rgba(94, 160, 196, 0.06);
+}
+
+.tl-row-events {
+  height: 26px;
+  background: rgba(232, 149, 90, 0.05);
+}
+
+.tl-audio-clip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(94, 160, 196, 0.55), rgba(94, 196, 160, 0.35));
+  border: 1px solid rgba(140, 210, 230, 0.45);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 0.68rem;
+  color: #e8f6ff;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.tl-audio-clip.muted-clip {
+  opacity: 0.4;
+}
+
+.tl-audio-clip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tl-event {
+  position: absolute;
+  top: 5px;
+  width: 10px;
+  height: 16px;
+  margin-left: -5px;
+  border: none;
+  border-radius: 2px 2px 6px 6px;
+  background: var(--accent);
+  cursor: pointer;
+  z-index: 1;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.tl-event-lipsync {
+  background: #e8955a;
+  border-radius: 50% 50% 4px 4px;
+  width: 12px;
+  height: 14px;
+  margin-left: -6px;
+}
+
+.tl-event-marker {
+  background: #5ec4a0;
+  width: 3px;
+  height: 18px;
+  margin-left: -1.5px;
+  border-radius: 1px;
+}
+
+.tl-event-custom {
+  background: #8ab4f0;
+  transform: rotate(45deg);
+  width: 10px;
+  height: 10px;
+  top: 8px;
+}
+
+.tl-empty {
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  font-size: 0.7rem;
+  pointer-events: none;
+}
+
+.audio-clip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px 8px;
+}
+
+.audio-clip-row .field-inline input[type="range"] {
+  width: 72px;
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 
 .tl-key {

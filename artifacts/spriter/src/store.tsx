@@ -26,6 +26,8 @@ import { migrateProject } from "./engine/migrate";
 import { createSampleProject } from "./engine/sample";
 import type {
   Animation,
+  AudioAsset,
+  AudioClip,
   Bone,
   BoneKeyframe,
   Camera,
@@ -39,11 +41,12 @@ import type {
   Project,
   Selection,
   SpriteSlot,
+  TimelineEvent,
   Tool,
   Transform,
 } from "./types";
 
-const STORAGE_KEY = "bonetoon-project-v5";
+const STORAGE_KEY = "bonetoon-project-v6";
 
 export type EditorState = {
   project: Project;
@@ -95,6 +98,13 @@ type Action =
   | { type: "SET_CAMERA_POSE"; pose: Partial<CameraPose>; recordHistory?: boolean }
   | { type: "INSERT_CAMERA_KEY" }
   | { type: "SET_ASPECT"; aspect: string }
+  | { type: "ADD_AUDIO_ASSET"; asset: AudioAsset; placeOnTimeline?: boolean }
+  | { type: "ADD_AUDIO_CLIP"; clip: AudioClip; target: "animation" | "composition" }
+  | { type: "UPDATE_AUDIO_CLIP"; id: string; patch: Partial<AudioClip>; target: "animation" | "composition" }
+  | { type: "DELETE_AUDIO_CLIP"; id: string; target: "animation" | "composition" }
+  | { type: "ADD_EVENT"; event: TimelineEvent }
+  | { type: "UPDATE_EVENT"; id: string; patch: Partial<TimelineEvent> }
+  | { type: "DELETE_EVENT"; id: string }
   | { type: "SET_VIEW"; zoom?: number; panX?: number; panY?: number }
   | {
       type: "UPDATE_BONE";
@@ -313,6 +323,8 @@ function reducer(state: EditorState, action: Action): EditorState {
         boneTracks: {},
         spriteTracks: {},
         cameraTrack: [],
+        audioClips: [],
+        events: [],
       };
       return {
         ...state,
@@ -743,6 +755,7 @@ function reducer(state: EditorState, action: Action): EditorState {
           },
         ],
         loop: true,
+        audioClips: [],
       };
       return {
         ...state,
@@ -937,6 +950,137 @@ function reducer(state: EditorState, action: Action): EditorState {
               : {}),
           },
         },
+      };
+    }
+    case "ADD_AUDIO_ASSET": {
+      let project: Project = {
+        ...state.project,
+        audioAssets: [...(state.project.audioAssets ?? []), action.asset],
+      };
+      if (action.placeOnTimeline !== false) {
+        const anim = activeAnim(project);
+        const clip: AudioClip = {
+          id: uid("aclip"),
+          assetId: action.asset.id,
+          name: action.asset.name,
+          startTime: state.time,
+          trimIn: 0,
+          trimOut: null,
+          volume: 1,
+          muted: false,
+        };
+        project = withAnim(project, {
+          ...anim,
+          audioClips: [...(anim.audioClips ?? []), clip],
+        });
+      }
+      return { ...state, ...pushPast(state), project };
+    }
+    case "ADD_AUDIO_CLIP": {
+      if (action.target === "composition") {
+        const comp = getActiveComposition(state.project);
+        return {
+          ...state,
+          ...pushPast(state),
+          project: withComp(state.project, {
+            ...comp,
+            audioClips: [...(comp.audioClips ?? []), action.clip],
+          }),
+        };
+      }
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          audioClips: [...(anim.audioClips ?? []), action.clip],
+        }),
+      };
+    }
+    case "UPDATE_AUDIO_CLIP": {
+      if (action.target === "composition") {
+        const comp = getActiveComposition(state.project);
+        return {
+          ...state,
+          ...pushPast(state),
+          project: withComp(state.project, {
+            ...comp,
+            audioClips: (comp.audioClips ?? []).map((c) =>
+              c.id === action.id ? { ...c, ...action.patch } : c,
+            ),
+          }),
+        };
+      }
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          audioClips: (anim.audioClips ?? []).map((c) =>
+            c.id === action.id ? { ...c, ...action.patch } : c,
+          ),
+        }),
+      };
+    }
+    case "DELETE_AUDIO_CLIP": {
+      if (action.target === "composition") {
+        const comp = getActiveComposition(state.project);
+        return {
+          ...state,
+          ...pushPast(state),
+          project: withComp(state.project, {
+            ...comp,
+            audioClips: (comp.audioClips ?? []).filter((c) => c.id !== action.id),
+          }),
+        };
+      }
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          audioClips: (anim.audioClips ?? []).filter((c) => c.id !== action.id),
+        }),
+      };
+    }
+    case "ADD_EVENT": {
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          events: [...(anim.events ?? []), action.event].sort(
+            (a, b) => a.time - b.time,
+          ),
+        }),
+      };
+    }
+    case "UPDATE_EVENT": {
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          events: (anim.events ?? [])
+            .map((e) => (e.id === action.id ? { ...e, ...action.patch } : e))
+            .sort((a, b) => a.time - b.time),
+        }),
+      };
+    }
+    case "DELETE_EVENT": {
+      const anim = activeAnim(state.project);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: withAnim(state.project, {
+          ...anim,
+          events: (anim.events ?? []).filter((e) => e.id !== action.id),
+        }),
       };
     }
     default:

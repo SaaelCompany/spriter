@@ -275,8 +275,11 @@ export function Inspector() {
 }
 
 function AnimSettings() {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const anim = useActiveAnimation();
+  const nearEvents = (anim.events ?? [])
+    .filter((e) => Math.abs(e.time - state.time) < 400)
+    .slice(0, 6);
   return (
     <div className="panel-section">
       <div className="section-title">Анимация</div>
@@ -307,6 +310,88 @@ function AnimSettings() {
         />
         Зациклить
       </label>
+
+      <div className="section-title">Аудиоклипы</div>
+      {(anim.audioClips ?? []).length === 0 && (
+        <p className="muted pad tiny">Импорт Mic → клип на таймлайне</p>
+      )}
+      {(anim.audioClips ?? []).map((clip) => (
+        <div key={clip.id} className="audio-clip-row">
+          <button
+            className="chip mini"
+            onClick={() => dispatch({ type: "SET_TIME", time: clip.startTime })}
+          >
+            {clip.name}
+          </button>
+          <label className="field-inline">
+            Vol
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={clip.volume}
+              onChange={(e) =>
+                dispatch({
+                  type: "UPDATE_AUDIO_CLIP",
+                  id: clip.id,
+                  target: "animation",
+                  patch: { volume: Number(e.target.value) },
+                })
+              }
+            />
+          </label>
+          <label className="chk">
+            <input
+              type="checkbox"
+              checked={clip.muted}
+              onChange={(e) =>
+                dispatch({
+                  type: "UPDATE_AUDIO_CLIP",
+                  id: clip.id,
+                  target: "animation",
+                  patch: { muted: e.target.checked },
+                })
+              }
+            />
+            Mute
+          </label>
+          <button
+            className="chip mini"
+            onClick={() =>
+              dispatch({
+                type: "DELETE_AUDIO_CLIP",
+                id: clip.id,
+                target: "animation",
+              })
+            }
+          >
+            ×
+          </button>
+        </div>
+      ))}
+
+      <div className="section-title">События у playhead</div>
+      {!nearEvents.length && (
+        <p className="muted pad tiny">Lipsync / маркеры рядом с курсором</p>
+      )}
+      {nearEvents.map((ev) => (
+        <div key={ev.id} className="audio-clip-row">
+          <button
+            className="chip mini"
+            onClick={() => dispatch({ type: "SET_TIME", time: ev.time })}
+          >
+            {ev.kind === "lipsync" ? "Lipsync" : "Маркер"}: {ev.name}
+          </button>
+          <span className="muted tiny">{(ev.time / 1000).toFixed(2)}s</span>
+          <button
+            className="chip mini"
+            onClick={() => dispatch({ type: "DELETE_EVENT", id: ev.id })}
+          >
+            ×
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   applyCameraViewTransform,
   resolveCameraPose,
 } from "./camera";
+import { applyMouthOverrides } from "./lipsync";
 import { DEG } from "./math";
 
 export type ViewCamera = {
@@ -123,12 +124,17 @@ export function drawScene(
       contentTime,
       opts.useAnimation,
     );
+    const spritesWithMouth = applyMouthOverrides(
+      project.sprites,
+      contentAnim?.events,
+      contentTime,
+    );
     const layers = [...project.layers].sort((a, b) => a.order - b.order);
     for (const layer of layers) {
       if (!layer.visible) continue;
       ctx.save();
       ctx.globalAlpha = layer.opacity;
-      const layerSprites = project.sprites.filter((s) => s.layerId === layer.id);
+      const layerSprites = spritesWithMouth.filter((s) => s.layerId === layer.id);
       drawSprites(
         ctx,
         project,
@@ -223,7 +229,17 @@ function drawOnion(
   const world = computeWorldTransforms(project.bones, anim, t, true);
   ctx.save();
   ctx.globalAlpha = alpha;
-  drawSprites(ctx, project, project.sprites, world, anim, t, true, null, null);
+  drawSprites(
+    ctx,
+    project,
+    applyMouthOverrides(project.sprites, anim.events, t),
+    world,
+    anim,
+    t,
+    true,
+    null,
+    null,
+  );
   ctx.restore();
 }
 

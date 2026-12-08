@@ -1,11 +1,26 @@
-import { Diamond, Pause, Play, SkipBack } from "lucide-react";
+import {
+  Diamond,
+  Mic,
+  Pause,
+  Play,
+  SkipBack,
+  Speech,
+  Flag,
+} from "lucide-react";
 import { useMemo, useRef } from "react";
+import {
+  clipPlayDurationMs,
+  collectScheduledAudio,
+} from "../engine/audio";
 import {
   buildClipWindows,
   compositionDuration,
   getActiveComposition,
 } from "../engine/composition";
+import { MOUTH_SHAPES } from "../engine/lipsync";
+import { uid } from "../engine/math";
 import { useActiveAnimation, usePlaybackPose, useStore } from "../store";
+import type { MouthShape } from "../types";
 
 export function Timeline() {
   const { state, dispatch } = useStore();
@@ -21,6 +36,46 @@ export function Timeline() {
     () => (isComp ? buildClipWindows(state.project, comp) : []),
     [isComp, state.project, comp],
   );
+
+  const audioRows = useMemo(() => {
+    return collectScheduledAudio(state.project, state.playMode, anim).map(
+      (item) => ({
+        ...item,
+        widthMs: clipPlayDurationMs(item.clip, item.asset),
+      }),
+    );
+  }, [state.project, state.playMode, anim]);
+
+  const eventMarks = useMemo(() => {
+    if (isComp) {
+      const marks: {
+        id: string;
+        time: number;
+        kind: string;
+        name: string;
+        mouthShape?: MouthShape;
+      }[] = [];
+      for (const w of windows) {
+        for (const e of w.animation.events ?? []) {
+          marks.push({
+            id: `${w.clipId}-${e.id}`,
+            time: w.start + e.time,
+            kind: e.kind,
+            name: e.name,
+            mouthShape: e.mouthShape,
+          });
+        }
+      }
+      return marks;
+    }
+    return (anim.events ?? []).map((e) => ({
+      id: e.id,
+      time: e.time,
+      kind: e.kind,
+      name: e.name,
+      mouthShape: e.mouthShape,
+    }));
+  }, [anim.events, isComp, windows]);
 
   const tracks = useMemo(() => {
     if (isComp) return [];
@@ -69,7 +124,7 @@ export function Timeline() {
               r.id === state.selection.id)
           ),
       ),
-    ].slice(0, 12);
+    ].slice(0, 8);
   }, [anim, isComp, state.project.bones, state.selection]);
 
   const scrub = (clientX: number) => {
@@ -80,6 +135,53 @@ export function Timeline() {
     dispatch({
       type: "SET_TIME",
       time: Math.max(0, Math.min(duration, t)),
+    });
+  };
+
+  const addLipsync = (shape: MouthShape) => {
+    if (isComp) return;
+    const label = MOUTH_SHAPES.find((s) => s.id === shape)?.label ?? shape;
+    dispatch({
+      type: "ADD_EVENT",
+      event: {
+        id: uid("evt"),
+        time: Math.round(state.time),
+        kind: "lipsync",
+        name: label,
+        mouthShape: shape,
+      },
+    });
+  };
+
+  const addMarker = () => {
+    if (isComp) return;
+    dispatch({
+      type: "ADD_EVENT",
+      event: {
+        id: uid("evt"),
+        time: Math.round(state.time),
+        kind: "marker",
+        name: "Маркер",
+      },
+    });
+  };
+
+  const placeAssetOnTimeline = (assetId: string) => {
+    const asset = state.project.audioAssets.find((a) => a.id === assetId);
+    if (!asset) return;
+    dispatch({
+      type: "ADD_AUDIO_CLIP",
+      target: isComp ? "composition" : "animation",
+      clip: {
+        id: uid("aclip"),
+        assetId: asset.id,
+        name: asset.name,
+        startTime: Math.round(state.time),
+        trimIn: 0,
+        trimOut: null,
+        volume: 1,
+        muted: false,
+      },
     });
   };
 
@@ -181,10 +283,75 @@ export function Timeline() {
             мс
           </label>
         )}
+        <div className="tl-audio-tools">
+          <span className="muted tiny">Аудио</span>
+          {state.project.audioAssets.length === 0 ? (
+            <span className="muted tiny">импорт ↑</span>
+          ) : (
+            <select
+              className="tl-select"
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) placeAssetOnTimeline(e.target.value);
+                e.target.value = "";
+              }}
+              title="Поставить клип на playhead"
+            >
+              <option value="" disabled>
+                + клип…
+              </option>
+              {state.project.audioAssets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {!isComp && (
+            <>
+              <button
+                className="chip mini"
+                title="Lipsync на playhead"
+                onClick={() => addLipsync("A")}
+              >
+                <Speech size={12} /> Губы
+              </button>
+              <select
+                className="tl-select"
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) addLipsync(e.target.value as MouthShape);
+                  e.target.value = "";
+                }}
+                title="Форма рта"
+              >
+                <option value="" disabled>
+                  визема…
+                </option>
+                {MOUTH_SHAPES.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="chip mini"
+                title="Маркер события"
+                onClick={addMarker}
+              >
+                <Flag size={12} /> Маркер
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="timeline-body">
         <div className="timeline-labels">
+          <div className="tl-label tl-label-fixed">
+            <Mic size={12} /> Аудио
+          </div>
+          <div className="tl-label tl-label-fixed">События</div>
           {isComp ? (
             windows.map((w) => (
               <div key={w.clipId} className="tl-label">
@@ -248,6 +415,73 @@ export function Timeline() {
               );
             })}
           </div>
+          <div className="tl-row tl-row-audio">
+            {audioRows.map((row) => (
+              <div
+                key={row.clip.id + String(row.absStart)}
+                className={`tl-audio-clip ${row.clip.muted ? "muted-clip" : ""}`}
+                style={{
+                  left: `${(row.absStart / duration) * 100}%`,
+                  width: `${Math.max(0.8, (row.widthMs / duration) * 100)}%`,
+                }}
+                title={`${row.clip.name} · ${(row.widthMs / 1000).toFixed(2)}s`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dispatch({ type: "SET_TIME", time: row.absStart });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (isComp) {
+                    const onComp = (comp.audioClips ?? []).some(
+                      (c) => c.id === row.clip.id,
+                    );
+                    if (onComp) {
+                      dispatch({
+                        type: "DELETE_AUDIO_CLIP",
+                        id: row.clip.id,
+                        target: "composition",
+                      });
+                    }
+                    return;
+                  }
+                  dispatch({
+                    type: "DELETE_AUDIO_CLIP",
+                    id: row.clip.id,
+                    target: "animation",
+                  });
+                }}
+              >
+                <span>{row.clip.name}</span>
+              </div>
+            ))}
+            {!audioRows.length && (
+              <span className="tl-empty muted">Нет аудиодорожек</span>
+            )}
+          </div>
+          <div className="tl-row tl-row-events">
+            {eventMarks.map((ev) => (
+              <button
+                key={ev.id}
+                className={`tl-event tl-event-${ev.kind}`}
+                style={{ left: `${(ev.time / duration) * 100}%` }}
+                title={`${ev.name}${ev.mouthShape ? ` (${ev.mouthShape})` : ""} @ ${(ev.time / 1000).toFixed(2)}s`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dispatch({ type: "SET_TIME", time: ev.time });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (isComp) return;
+                  dispatch({ type: "DELETE_EVENT", id: ev.id });
+                }}
+              />
+            ))}
+            {!eventMarks.length && (
+              <span className="tl-empty muted">Нет событий / lipsync</span>
+            )}
+          </div>
           {isComp
             ? windows.map((w) => (
                 <div key={w.clipId} className="tl-row">
@@ -286,7 +520,7 @@ export function Timeline() {
               ))}
           <div
             className="tl-playhead"
-            style={{ left: `${(state.time / duration) * 100}%` }}
+            style={{ left: `${(state.time / Math.max(1, duration)) * 100}%` }}
           />
         </div>
       </div>
