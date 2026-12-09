@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit --pretty false"
   },
   "dependencies": {
+    "gifenc": "1.0.3",
     "lucide-react": "catalog:",
+    "mp4-muxer": "5.1.4",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
