@@ -7,10 +7,11 @@ import {
   ImagePlus,
   Image as ImageIcon,
   Mic,
-  Move,
+  MousePointer2,
   Redo2,
   RotateCcw,
   Scaling,
+  SquareDashedMousePointer,
   Undo2,
   Wand2,
   Camera,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { useRef } from "react";
 import { readAudioFile } from "../engine/audio";
-import { createEmptyProject, createSampleProject } from "../engine/sample";
+import { createEmptyProject } from "../engine/sample";
 import { useStore } from "../store";
 import type { Tool } from "../types";
 
@@ -46,8 +47,19 @@ export function Toolbar() {
       </div>
 
       <div className="tool-group">
-        <ToolBtn active={state.tool === "select"} onClick={() => setTool("select")} tip="Выбор (S)">
-          <Move size={16} />
+        <ToolBtn
+          active={state.tool === "select"}
+          onClick={() => setTool("select")}
+          tip="Выделение — клик по кости/спрайту (S)"
+        >
+          <MousePointer2 size={16} />
+        </ToolBtn>
+        <ToolBtn
+          active={state.tool === "marquee"}
+          onClick={() => setTool("marquee")}
+          tip="Рамка выделения — тяните прямоугольник (M)"
+        >
+          <SquareDashedMousePointer size={16} />
         </ToolBtn>
         <ToolBtn active={state.tool === "rotate"} onClick={() => setTool("rotate")} tip="Поворот (R)">
           <RotateCcw size={16} />
@@ -157,14 +169,6 @@ export function Toolbar() {
         <ToolBtn onClick={downloadProject} tip="Сохранить JSON">
           <Download size={16} />
         </ToolBtn>
-        <button
-          className="chip"
-          onClick={() =>
-            dispatch({ type: "SET_PROJECT", project: createSampleProject() })
-          }
-        >
-          Демо
-        </button>
         <button
           className="chip"
           onClick={() =>

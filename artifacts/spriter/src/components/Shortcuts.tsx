@@ -40,6 +40,9 @@ export function Shortcuts() {
         case "s":
           dispatch({ type: "SET_TOOL", tool: "select" });
           break;
+        case "m":
+          dispatch({ type: "SET_TOOL", tool: "marquee" });
+          break;
         case "r":
           dispatch({ type: "SET_TOOL", tool: "rotate" });
           break;

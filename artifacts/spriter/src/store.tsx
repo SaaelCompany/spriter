@@ -23,7 +23,7 @@ import {
 import { sampleBoneTrack, upsertKey } from "./engine/interpolate";
 import { uid } from "./engine/math";
 import { migrateProject } from "./engine/migrate";
-import { createSampleProject } from "./engine/sample";
+import { createEmptyProject } from "./engine/sample";
 import type {
   Animation,
   AudioAsset,
@@ -46,7 +46,7 @@ import type {
   Transform,
 } from "./types";
 
-const STORAGE_KEY = "bonetoon-project-v6";
+const STORAGE_KEY = "bonetoon-project-v7";
 
 export type EditorState = {
   project: Project;
@@ -208,7 +208,7 @@ function withComp(project: Project, comp: Composition): Project {
 }
 
 function initialState(): EditorState {
-  let project = createSampleProject();
+  let project = createEmptyProject();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) project = migrateProject(JSON.parse(raw));

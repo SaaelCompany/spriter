@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  bonesInRect,
   computeWorldTransforms,
   getBoneLocal,
   hitTestBone,
   hitTestSprite,
+  spritesInRect,
 } from "../engine/bones";
 import { findIkChain, solveTwoBoneIK } from "../engine/ik";
 import { angleBetween, DEG, dist } from "../engine/math";
@@ -61,6 +63,13 @@ type DragState =
       kind: "rotateCamera";
       startAngle: number;
       startRotation: number;
+    }
+  | {
+      kind: "marquee";
+      startWorldX: number;
+      startWorldY: number;
+      startScreenX: number;
+      startScreenY: number;
     };
 
 export function Viewport() {
@@ -69,6 +78,12 @@ export function Viewport() {
   const anim = pose.animation;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const cam = useCallback((): ViewCamera => {
     const canvas = canvasRef.current!;
     return {
@@ -193,6 +208,21 @@ export function Viewport() {
         panX: state.panX,
         panY: state.panY,
       };
+      return;
+    }
+
+    if (state.tool === "marquee") {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      dragRef.current = {
+        kind: "marquee",
+        startWorldX: world.x,
+        startWorldY: world.y,
+        startScreenX: sx,
+        startScreenY: sy,
+      };
+      setMarqueeBox({ left: sx, top: sy, width: 0, height: 0 });
       return;
     }
 
@@ -323,6 +353,20 @@ export function Viewport() {
         type: "SET_VIEW",
         panX: drag.panX + (e.clientX - drag.startX),
         panY: drag.panY + (e.clientY - drag.startY),
+      });
+      return;
+    }
+
+    if (drag.kind === "marquee") {
+      const canvas = canvasRef.current!;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      setMarqueeBox({
+        left: Math.min(drag.startScreenX, sx),
+        top: Math.min(drag.startScreenY, sy),
+        width: Math.abs(sx - drag.startScreenX),
+        height: Math.abs(sy - drag.startScreenY),
       });
       return;
     }
@@ -551,6 +595,60 @@ export function Viewport() {
         tipX: world.x,
         tipY: world.y,
       });
+      return;
+    }
+    if (drag.kind === "marquee") {
+      const end = toWorld(e);
+      setMarqueeBox(null);
+      const useAnim = pose.useAnimation;
+      const worldMap = computeWorldTransforms(
+        state.project.bones,
+        anim,
+        pose.time,
+        useAnim,
+      );
+      const visibleBones = state.project.bones.filter((b) => {
+        const layer = state.project.layers.find((l) => l.id === b.layerId);
+        return layer?.visible !== false && !layer?.locked;
+      });
+      const visibleSprites = state.project.sprites.filter((s) => {
+        const layer = state.project.layers.find((l) => l.id === s.layerId);
+        return layer?.visible !== false && !layer?.locked && s.visible;
+      });
+      const boneHits = bonesInRect(
+        worldMap,
+        visibleBones,
+        drag.startWorldX,
+        drag.startWorldY,
+        end.x,
+        end.y,
+      );
+      if (boneHits.length) {
+        dispatch({
+          type: "SELECT",
+          selection: { kind: "bone", id: boneHits[0] },
+        });
+        return;
+      }
+      const spriteHits = spritesInRect(
+        visibleSprites,
+        worldMap,
+        anim,
+        pose.time,
+        useAnim,
+        drag.startWorldX,
+        drag.startWorldY,
+        end.x,
+        end.y,
+      );
+      if (spriteHits.length) {
+        dispatch({
+          type: "SELECT",
+          selection: { kind: "sprite", id: spriteHits[0] },
+        });
+        return;
+      }
+      dispatch({ type: "SELECT", selection: null });
     }
   };
 
@@ -575,13 +673,34 @@ export function Viewport() {
     <div className="viewport">
       <canvas
         ref={canvasRef}
+        className={
+          state.tool === "marquee"
+            ? "cursor-crosshair"
+            : state.tool === "select"
+              ? "cursor-select"
+              : undefined
+        }
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={(e) => {
+          setMarqueeBox(null);
+          onPointerUp(e);
+        }}
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {marqueeBox && (
+        <div
+          className="marquee-rect"
+          style={{
+            left: marqueeBox.left,
+            top: marqueeBox.top,
+            width: marqueeBox.width,
+            height: marqueeBox.height,
+          }}
+        />
+      )}
       <div className="viewport-hint">
         {state.playMode === "composition"
           ? `Мультик${pose.clipLabel ? ` · ${pose.clipLabel}` : ""}`
@@ -597,7 +716,9 @@ export function Viewport() {
 function toolLabel(tool: string) {
   switch (tool) {
     case "select":
-      return "Выбор";
+      return "Выделение";
+    case "marquee":
+      return "Рамка";
     case "rotate":
       return "Поворот";
     case "scale":

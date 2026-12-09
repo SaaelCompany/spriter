@@ -199,6 +199,7 @@ export type Project = {
 
 export type Tool =
   | "select"
+  | "marquee"
   | "rotate"
   | "scale"
   | "addBone"

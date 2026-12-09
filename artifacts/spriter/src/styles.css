@@ -458,6 +458,23 @@ button {
   touch-action: none;
 }
 
+.viewport canvas.cursor-select {
+  cursor: default;
+}
+
+.viewport canvas.cursor-crosshair {
+  cursor: crosshair;
+}
+
+.marquee-rect {
+  position: absolute;
+  border: 1px dashed rgba(126, 224, 195, 0.95);
+  background: rgba(94, 196, 160, 0.12);
+  pointer-events: none;
+  z-index: 3;
+  box-sizing: border-box;
+}
+
 .viewport-hint {
   position: absolute;
   left: 12px;

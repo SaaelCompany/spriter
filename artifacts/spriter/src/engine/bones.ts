@@ -189,6 +189,57 @@ export function hitTestBone(
   return best;
 }
 
+/** Bones whose joint or tip lies inside an axis-aligned world rect. */
+export function bonesInRect(
+  world: Map<string, WorldTransform>,
+  bones: Bone[],
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): string[] {
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const inside = (x: number, y: number) =>
+    x >= minX && x <= maxX && y >= minY && y <= maxY;
+  const hits: string[] = [];
+  for (const bone of bones) {
+    const w = world.get(bone.id);
+    if (!w) continue;
+    if (inside(w.worldX, w.worldY) || inside(w.tipX, w.tipY)) hits.push(bone.id);
+  }
+  return hits;
+}
+
+/** Sprites whose pivot lies inside an axis-aligned world rect. */
+export function spritesInRect(
+  sprites: SpriteSlot[],
+  boneWorld: Map<string, WorldTransform>,
+  animation: Animation | null,
+  time: number,
+  useAnimation: boolean,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): string[] {
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const hits: string[] = [];
+  for (const sprite of sprites) {
+    const w = getSpriteWorld(sprite, boneWorld, animation, time, useAnimation);
+    if (!w.visible) continue;
+    if (w.x >= minX && w.x <= maxX && w.y >= minY && w.y <= maxY) {
+      hits.push(sprite.id);
+    }
+  }
+  return hits;
+}
+
 function distanceToSegment(
   px: number,
   py: number,
