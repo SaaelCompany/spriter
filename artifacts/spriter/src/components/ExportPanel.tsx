@@ -234,7 +234,10 @@ export function ExportPanel() {
         className="export-select"
         value={format}
         disabled={busy}
-        onChange={(e) => setFormat(e.target.value as FormatId)}
+        onChange={(e) => {
+          setFormat(e.target.value as FormatId);
+          setStatus("");
+        }}
         title={meta.hint}
       >
         {FORMATS.map((f) => (
