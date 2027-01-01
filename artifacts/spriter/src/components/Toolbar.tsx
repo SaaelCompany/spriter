@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useRef } from "react";
 import { readAudioFile } from "../engine/audio";
+import { imageSize, readFileAsDataUrl, readImageFiles } from "../engine/files";
 import { createEmptyProject } from "../engine/sample";
 import { useStore } from "../store";
 import type { Tool } from "../types";
@@ -147,7 +148,10 @@ export function Toolbar() {
         <ToolBtn onClick={() => dispatch({ type: "REDO" })} tip="Повтор">
           <Redo2 size={16} />
         </ToolBtn>
-        <ToolBtn onClick={() => imageRef.current?.click()} tip="Импорт спрайта">
+        <ToolBtn
+          onClick={() => imageRef.current?.click()}
+          tip="Импорт спрайтов (можно несколько)"
+        >
           <ImagePlus size={16} />
         </ToolBtn>
         <ToolBtn onClick={() => bgRef.current?.click()} tip="Добавить фон">
@@ -194,22 +198,25 @@ export function Toolbar() {
         ref={imageRef}
         type="file"
         accept="image/*"
+        multiple
         hidden
         onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          const dataUrl = await readFile(file);
-          const dims = await imageSize(dataUrl);
-          dispatch({
-            type: "ADD_IMAGE",
-            name: file.name.replace(/\.[^.]+$/, ""),
-            dataUrl,
-            width: dims.w,
-            height: dims.h,
-            spriteId:
-              state.selection?.kind === "sprite" ? state.selection.id : undefined,
-          });
+          const files = [...(e.target.files ?? [])];
           e.target.value = "";
+          if (!files.length) return;
+          const images = await readImageFiles(files);
+          if (
+            images.length === 1 &&
+            state.selection?.kind === "sprite"
+          ) {
+            dispatch({
+              type: "ADD_IMAGE",
+              ...images[0],
+              spriteId: state.selection.id,
+            });
+            return;
+          }
+          dispatch({ type: "ADD_IMAGES", images });
         }}
       />
       <input
@@ -220,7 +227,7 @@ export function Toolbar() {
         onChange={async (e) => {
           const file = e.target.files?.[0];
           if (!file) return;
-          const dataUrl = await readFile(file);
+          const dataUrl = await readFileAsDataUrl(file);
           const dims = await imageSize(dataUrl);
           dispatch({
             type: "ADD_IMAGE",
@@ -277,20 +284,3 @@ function ToolBtn({
   );
 }
 
-function readFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-function imageSize(dataUrl: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
-    img.onerror = reject;
-    img.src = dataUrl;
-  });
-}

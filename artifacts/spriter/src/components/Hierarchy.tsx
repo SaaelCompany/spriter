@@ -1,4 +1,5 @@
-import { Bone, Image as ImageIcon } from "lucide-react";
+import { Bone, GripVertical, Image as ImageIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { boneChildren } from "../engine/bones";
 import { useStore } from "../store";
 import type { Bone as BoneType } from "../types";
@@ -10,6 +11,27 @@ export function Hierarchy({ embedded = false }: { embedded?: boolean }) {
   const displayRoots = layerBones.filter(
     (b) => !b.parentId || !layerBones.some((x) => x.id === b.parentId),
   );
+  const layerSprites = useMemo(
+    () =>
+      state.project.sprites
+        .filter((s) => s.layerId === layerId)
+        .slice()
+        .sort((a, b) => b.zIndex - a.zIndex),
+    [state.project.sprites, layerId],
+  );
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+
+  const reorder = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const ids = layerSprites.map((s) => s.id);
+    const from = ids.indexOf(fromId);
+    const to = ids.indexOf(toId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, fromId);
+    dispatch({ type: "REORDER_SPRITES", layerId, orderedIds: ids });
+  };
 
   const body = (
     <>
@@ -29,21 +51,51 @@ export function Hierarchy({ embedded = false }: { embedded?: boolean }) {
       </div>
 
       <div className="panel-section">
-        <div className="section-title">Спрайты слоя</div>
-        <ul className="flat-list">
-          {state.project.sprites
-            .filter((s) => s.layerId === layerId)
-            .slice()
-            .sort((a, b) => a.zIndex - b.zIndex)
-            .map((s) => (
-              <li key={s.id}>
+        <div className="section-title">Спрайты слоя · Z</div>
+        <p className="muted tiny pad-x">
+          Верх списка — ближе к зрителю. Перетащите строку, чтобы сменить порядок.
+        </p>
+        <ul className="flat-list sprite-z-list">
+          {layerSprites.map((s) => {
+            const active =
+              state.selection?.kind === "sprite" && state.selection.id === s.id;
+            return (
+              <li
+                key={s.id}
+                className={`sprite-z-row ${dragId === s.id ? "dragging" : ""} ${
+                  overId === s.id && dragId !== s.id ? "drop-target" : ""
+                }`}
+                draggable
+                onDragStart={(e) => {
+                  setDragId(s.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", s.id);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (overId !== s.id) setOverId(s.id);
+                }}
+                onDragLeave={() => {
+                  if (overId === s.id) setOverId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = e.dataTransfer.getData("text/plain") || dragId;
+                  if (from) reorder(from, s.id);
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+              >
+                <span className="drag-grip" title="Перетащить">
+                  <GripVertical size={13} />
+                </span>
                 <button
-                  className={`tree-item ${
-                    state.selection?.kind === "sprite" &&
-                    state.selection.id === s.id
-                      ? "active"
-                      : ""
-                  }`}
+                  className={`tree-item ${active ? "active" : ""}`}
                   onClick={() =>
                     dispatch({
                       type: "SELECT",
@@ -53,10 +105,12 @@ export function Hierarchy({ embedded = false }: { embedded?: boolean }) {
                 >
                   <ImageIcon size={13} />
                   <span>{s.name}</span>
+                  <span className="muted tiny z-badge">z {s.zIndex}</span>
                 </button>
               </li>
-            ))}
-          {!state.project.sprites.some((s) => s.layerId === layerId) && (
+            );
+          })}
+          {!layerSprites.length && (
             <li className="muted tiny">Нет спрайтов на слое</li>
           )}
         </ul>

@@ -10,6 +10,7 @@ import {
 import { findIkChain, solveTwoBoneIK } from "../engine/ik";
 import { angleBetween, DEG, dist } from "../engine/math";
 import { resolveCameraPose } from "../engine/camera";
+import { readImageFiles } from "../engine/files";
 import { drawScene, screenToWorld, type ViewCamera } from "../engine/render";
 import { usePlaybackPose, useStore } from "../store";
 
@@ -84,6 +85,7 @@ export function Viewport() {
     width: number;
     height: number;
   } | null>(null);
+  const [fileDrop, setFileDrop] = useState(false);
   const cam = useCallback((): ViewCamera => {
     const canvas = canvasRef.current!;
     return {
@@ -669,8 +671,29 @@ export function Viewport() {
     });
   };
 
+  const onFileDragOver = (e: React.DragEvent) => {
+    if (![...e.dataTransfer.types].includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setFileDrop(true);
+  };
+
+  const onFileDrop = async (e: React.DragEvent) => {
+    if (![...e.dataTransfer.types].includes("Files")) return;
+    e.preventDefault();
+    setFileDrop(false);
+    const images = await readImageFiles([...e.dataTransfer.files]);
+    if (!images.length) return;
+    dispatch({ type: "ADD_IMAGES", images });
+  };
+
   return (
-    <div className="viewport">
+    <div
+      className={`viewport ${fileDrop ? "file-drop" : ""}`}
+      onDragOver={onFileDragOver}
+      onDragLeave={() => setFileDrop(false)}
+      onDrop={(e) => void onFileDrop(e)}
+    >
       <canvas
         ref={canvasRef}
         className={

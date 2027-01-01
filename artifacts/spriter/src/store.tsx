@@ -139,6 +139,16 @@ type Action =
       spriteId?: string;
       asBackground?: boolean;
     }
+  | {
+      type: "ADD_IMAGES";
+      images: Array<{
+        name: string;
+        dataUrl: string;
+        width: number;
+        height: number;
+      }>;
+    }
+  | { type: "REORDER_SPRITES"; layerId: string; orderedIds: string[] }
   | { type: "RENAME_PROJECT"; name: string }
   | { type: "PUSH_HISTORY" }
   | { type: "SET_ACTIVE_LAYER"; id: string }
@@ -204,6 +214,95 @@ function withComp(project: Project, comp: Composition): Project {
   return {
     ...project,
     compositions: project.compositions.map((c) => (c.id === comp.id ? comp : c)),
+  };
+}
+
+function applyImageImport(
+  project: Project,
+  selection: Selection,
+  action: {
+    name: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    spriteId?: string;
+    asBackground?: boolean;
+  },
+): { project: Project; selection: Selection } {
+  const image = {
+    id: uid("img"),
+    name: action.name,
+    dataUrl: action.dataUrl,
+    width: action.width,
+    height: action.height,
+  };
+  let sprites = project.sprites;
+  let nextSelection = selection;
+  if (action.spriteId) {
+    sprites = sprites.map((s) =>
+      s.id === action.spriteId
+        ? {
+            ...s,
+            imageId: image.id,
+            width: action.width,
+            height: action.height,
+          }
+        : s,
+    );
+  } else if (action.asBackground) {
+    const bg =
+      project.layers.find((l) => l.kind === "background") ?? project.layers[0];
+    const spr: SpriteSlot = {
+      id: uid("spr"),
+      name: action.name || "Фон",
+      boneId: null,
+      layerId: bg.id,
+      imageId: image.id,
+      fill: "#7eb8da",
+      width: Math.max(action.width, project.camera.width),
+      height: Math.max(action.height, project.camera.height),
+      pivotX: 0.5,
+      pivotY: 0.5,
+      local: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+      zIndex: -10,
+      visible: true,
+    };
+    sprites = [...sprites, spr];
+    nextSelection = { kind: "sprite", id: spr.id };
+  } else {
+    const boneId = selection?.kind === "bone" ? selection.id : null;
+    const layerId =
+      (boneId
+        ? project.bones.find((b) => b.id === boneId)?.layerId
+        : null) ?? project.activeLayerId;
+    const layerMaxZ = sprites
+      .filter((s) => s.layerId === layerId)
+      .reduce((m, s) => Math.max(m, s.zIndex), -1);
+    const spr: SpriteSlot = {
+      id: uid("spr"),
+      name: action.name,
+      boneId,
+      layerId,
+      imageId: image.id,
+      fill: "#cccccc",
+      width: action.width,
+      height: action.height,
+      pivotX: 0.5,
+      pivotY: 0.5,
+      local: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
+      zIndex: layerMaxZ + 1,
+      visible: true,
+    };
+    sprites = [...sprites, spr];
+    nextSelection = { kind: "sprite", id: spr.id };
+  }
+  return {
+    project: {
+      ...project,
+      images: [...project.images, image],
+      sprites,
+    },
+    selection: nextSelection,
   };
 }
 
@@ -576,80 +675,57 @@ function reducer(state: EditorState, action: Action): EditorState {
       };
     }
     case "ADD_IMAGE": {
-      const image = {
-        id: uid("img"),
-        name: action.name,
-        dataUrl: action.dataUrl,
-        width: action.width,
-        height: action.height,
+      const next = applyImageImport(state.project, state.selection, action);
+      return {
+        ...state,
+        ...pushPast(state),
+        project: next.project,
+        selection: next.selection,
       };
-      let sprites = state.project.sprites;
+    }
+    case "ADD_IMAGES": {
+      if (!action.images.length) return state;
+      let project = state.project;
       let selection = state.selection;
-      if (action.spriteId) {
-        sprites = sprites.map((s) =>
-          s.id === action.spriteId
-            ? {
-                ...s,
-                imageId: image.id,
-                width: action.width,
-                height: action.height,
-              }
-            : s,
-        );
-      } else if (action.asBackground) {
-        const bg =
-          state.project.layers.find((l) => l.kind === "background") ??
-          state.project.layers[0];
-        const spr: SpriteSlot = {
-          id: uid("spr"),
-          name: action.name || "Фон",
-          boneId: null,
-          layerId: bg.id,
-          imageId: image.id,
-          fill: "#7eb8da",
-          width: Math.max(action.width, state.project.camera.width),
-          height: Math.max(action.height, state.project.camera.height),
-          pivotX: 0.5,
-          pivotY: 0.5,
-          local: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-          zIndex: -10,
-          visible: true,
-        };
-        sprites = [...sprites, spr];
-        selection = { kind: "sprite", id: spr.id };
-      } else {
-        const boneId = state.selection?.kind === "bone" ? state.selection.id : null;
-        const layerId =
-          (boneId
-            ? state.project.bones.find((b) => b.id === boneId)?.layerId
-            : null) ?? state.project.activeLayerId;
-        const spr: SpriteSlot = {
-          id: uid("spr"),
-          name: action.name,
-          boneId,
-          layerId,
-          imageId: image.id,
-          fill: "#cccccc",
-          width: action.width,
-          height: action.height,
-          pivotX: 0.5,
-          pivotY: 0.5,
-          local: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
-          zIndex: sprites.length,
-          visible: true,
-        };
-        sprites = [...sprites, spr];
-        selection = { kind: "sprite", id: spr.id };
+      for (const img of action.images) {
+        const next = applyImageImport(project, selection, img);
+        project = next.project;
+        selection = next.selection;
       }
+      return {
+        ...state,
+        ...pushPast(state),
+        project,
+        selection,
+      };
+    }
+    case "REORDER_SPRITES": {
+      const layerSprites = state.project.sprites.filter(
+        (s) => s.layerId === action.layerId,
+      );
+      if (layerSprites.length < 2) return state;
+      const byId = new Map(layerSprites.map((s) => [s.id, s]));
+      const ordered = action.orderedIds
+        .map((id) => byId.get(id))
+        .filter((s): s is SpriteSlot => Boolean(s));
+      for (const s of layerSprites) {
+        if (!ordered.some((x) => x.id === s.id)) ordered.push(s);
+      }
+      // List is top = front. Assign unique consecutive Z so order is stable.
+      const top = Math.max(
+        ordered.length - 1,
+        ...layerSprites.map((s) => s.zIndex),
+      );
+      const zById = new Map(ordered.map((s, i) => [s.id, top - i]));
       return {
         ...state,
         ...pushPast(state),
         project: {
           ...state.project,
-          images: [...state.project.images, image],
-          sprites,
+          sprites: state.project.sprites.map((s) =>
+            zById.has(s.id) ? { ...s, zIndex: zById.get(s.id)! } : s,
+          ),
         },
-        selection,
       };
     }
     case "SET_ACTIVE_LAYER":
