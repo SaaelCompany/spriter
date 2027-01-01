@@ -24,6 +24,11 @@ export function Shortcuts() {
         downloadProject();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        dispatch({ type: "SELECT_ALL" });
+        return;
+      }
 
       if (e.code === "Space") {
         e.preventDefault();

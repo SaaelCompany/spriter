@@ -51,7 +51,7 @@ export function Toolbar() {
         <ToolBtn
           active={state.tool === "select"}
           onClick={() => setTool("select")}
-          tip="Выделение — клик по кости/спрайту (S)"
+          tip="Выделение — клик, Shift+клик, рамка по пустому месту (S)"
         >
           <MousePointer2 size={16} />
         </ToolBtn>
@@ -62,6 +62,13 @@ export function Toolbar() {
         >
           <SquareDashedMousePointer size={16} />
         </ToolBtn>
+        <button
+          className="chip"
+          title="Выделить все объекты (Ctrl+A)"
+          onClick={() => dispatch({ type: "SELECT_ALL" })}
+        >
+          Все
+        </button>
         <ToolBtn active={state.tool === "rotate"} onClick={() => setTool("rotate")} tip="Поворот (R)">
           <RotateCcw size={16} />
         </ToolBtn>

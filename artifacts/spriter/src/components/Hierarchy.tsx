@@ -1,6 +1,7 @@
 import { Bone, GripVertical, Image as ImageIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { boneChildren } from "../engine/bones";
+import { isItemSelected, toggleSelectionItem } from "../engine/selection";
 import { useStore } from "../store";
 import type { Bone as BoneType } from "../types";
 
@@ -57,8 +58,7 @@ export function Hierarchy({ embedded = false }: { embedded?: boolean }) {
         </p>
         <ul className="flat-list sprite-z-list">
           {layerSprites.map((s) => {
-            const active =
-              state.selection?.kind === "sprite" && state.selection.id === s.id;
+            const active = isItemSelected(state.selection, "sprite", s.id);
             return (
               <li
                 key={s.id}
@@ -96,10 +96,15 @@ export function Hierarchy({ embedded = false }: { embedded?: boolean }) {
                 </span>
                 <button
                   className={`tree-item ${active ? "active" : ""}`}
-                  onClick={() =>
+                  onClick={(e) =>
                     dispatch({
                       type: "SELECT",
-                      selection: { kind: "sprite", id: s.id },
+                      selection: e.shiftKey
+                        ? toggleSelectionItem(state.selection, {
+                            kind: "sprite",
+                            id: s.id,
+                          })
+                        : { kind: "sprite", id: s.id },
                     })
                   }
                 >
@@ -170,16 +175,23 @@ function BoneNode({
 }) {
   const { state, dispatch } = useStore();
   const kids = boneChildren(layerBones, bone.id);
-  const active =
-    state.selection?.kind === "bone" && state.selection.id === bone.id;
+  const active = isItemSelected(state.selection, "bone", bone.id);
 
   return (
     <div>
       <button
         className={`tree-item ${active ? "active" : ""}`}
         style={{ paddingLeft: 8 + depth * 12 }}
-        onClick={() =>
-          dispatch({ type: "SELECT", selection: { kind: "bone", id: bone.id } })
+        onClick={(e) =>
+          dispatch({
+            type: "SELECT",
+            selection: e.shiftKey
+              ? toggleSelectionItem(state.selection, {
+                  kind: "bone",
+                  id: bone.id,
+                })
+              : { kind: "bone", id: bone.id },
+          })
         }
       >
         <span className="swatch" style={{ background: bone.color }} />

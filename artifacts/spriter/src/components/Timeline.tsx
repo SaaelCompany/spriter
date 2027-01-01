@@ -19,6 +19,7 @@ import {
 } from "../engine/composition";
 import { MOUTH_SHAPES } from "../engine/lipsync";
 import { uid } from "../engine/math";
+import { isItemSelected } from "../engine/selection";
 import { useActiveAnimation, usePlaybackPose, useStore } from "../store";
 import type { MouthShape } from "../types";
 
@@ -95,7 +96,7 @@ export function Timeline() {
       const keys = anim.boneTracks[bone.id] ?? [];
       if (
         keys.length ||
-        (state.selection?.kind === "bone" && state.selection.id === bone.id)
+        isItemSelected(state.selection, "bone", bone.id)
       ) {
         rows.push({
           id: bone.id,
@@ -109,9 +110,8 @@ export function Timeline() {
     const selected = rows.filter(
       (r) =>
         (state.selection?.kind === "camera" && r.kind === "camera") ||
-        (state.selection &&
-          state.selection.kind !== "camera" &&
-          r.id === state.selection.id),
+        (r.kind !== "camera" &&
+          isItemSelected(state.selection, r.kind, r.id)),
     );
     return [
       ...selected,
@@ -119,9 +119,8 @@ export function Timeline() {
         (r) =>
           !(
             (state.selection?.kind === "camera" && r.kind === "camera") ||
-            (state.selection &&
-              state.selection.kind !== "camera" &&
-              r.id === state.selection.id)
+            (r.kind !== "camera" &&
+              isItemSelected(state.selection, r.kind, r.id))
           ),
       ),
     ].slice(0, 8);
@@ -225,7 +224,7 @@ export function Timeline() {
           title="Ключ на кости"
           disabled={
             isComp ||
-            state.selection?.kind !== "bone" ||
+            (state.selection?.kind !== "bone") ||
             state.mode !== "animate"
           }
           onClick={() => dispatch({ type: "INSERT_BONE_KEY" })}
@@ -367,9 +366,8 @@ export function Timeline() {
                   className={`tl-label ${
                     (t.kind === "camera" &&
                       state.selection?.kind === "camera") ||
-                    (state.selection &&
-                      state.selection.kind !== "camera" &&
-                      state.selection.id === t.id)
+                    (t.kind !== "camera" &&
+                      isItemSelected(state.selection, t.kind, t.id))
                       ? "active"
                       : ""
                   }`}

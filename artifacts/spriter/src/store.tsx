@@ -20,10 +20,17 @@ import {
   getActiveComposition,
   resolveCompositionTime,
 } from "./engine/composition";
+import {
+  boneHasSelectedAncestor,
+  computeWorldTransforms,
+  getBoneLocal,
+  worldDeltaToLocal,
+} from "./engine/bones";
 import { sampleBoneTrack, upsertKey } from "./engine/interpolate";
 import { uid } from "./engine/math";
 import { migrateProject } from "./engine/migrate";
 import { createEmptyProject } from "./engine/sample";
+import { selectionItems } from "./engine/selection";
 import type {
   Animation,
   AudioAsset,
@@ -40,6 +47,7 @@ import type {
   PlayMode,
   Project,
   Selection,
+  SelectionItem,
   SpriteSlot,
   TimelineEvent,
   Tool,
@@ -77,6 +85,14 @@ type Action =
   | { type: "UNDO" }
   | { type: "REDO" }
   | { type: "SELECT"; selection: Selection }
+  | { type: "SELECT_ALL" }
+  | {
+      type: "MOVE_SELECTION";
+      dx: number;
+      dy: number;
+      items?: SelectionItem[];
+      recordHistory?: boolean;
+    }
   | { type: "SET_TOOL"; tool: Tool }
   | { type: "SET_MODE"; mode: EditMode }
   | { type: "SET_PLAY_MODE"; playMode: PlayMode }
@@ -270,7 +286,12 @@ function applyImageImport(
     sprites = [...sprites, spr];
     nextSelection = { kind: "sprite", id: spr.id };
   } else {
-    const boneId = selection?.kind === "bone" ? selection.id : null;
+    const boneId =
+      selection?.kind === "bone"
+        ? selection.id
+        : selection?.kind === "multi"
+          ? (selection.items.find((item) => item.kind === "bone")?.id ?? null)
+          : null;
     const layerId =
       (boneId
         ? project.bones.find((b) => b.id === boneId)?.layerId
@@ -376,6 +397,141 @@ function reducer(state: EditorState, action: Action): EditorState {
     }
     case "SELECT":
       return { ...state, selection: action.selection };
+    case "SELECT_ALL": {
+      const layerOk = (layerId: string) => {
+        const layer = state.project.layers.find((l) => l.id === layerId);
+        return layer?.visible !== false && !layer?.locked;
+      };
+      const items = [
+        ...state.project.bones
+          .filter((b) => layerOk(b.layerId))
+          .map((b) => ({ kind: "bone" as const, id: b.id })),
+        ...state.project.sprites
+          .filter((s) => s.visible && layerOk(s.layerId))
+          .map((s) => ({ kind: "sprite" as const, id: s.id })),
+      ];
+      if (!items.length) return { ...state, selection: null };
+      if (items.length === 1) return { ...state, selection: items[0] };
+      return { ...state, selection: { kind: "multi", items } };
+    }
+    case "MOVE_SELECTION": {
+      if (state.playMode === "composition") return state;
+      const items = action.items?.length
+        ? action.items
+        : selectionItems(state.selection);
+      if (!items.length) return state;
+      const hist = action.recordHistory === false ? {} : pushPast(state);
+      const useAnim = state.mode === "animate";
+      const anim = activeAnim(state.project);
+      const world = computeWorldTransforms(
+        state.project.bones,
+        anim,
+        state.time,
+        useAnim,
+      );
+      const selectedBones = new Set(
+        items.filter((item) => item.kind === "bone").map((item) => item.id),
+      );
+      const bonesById = new Map(state.project.bones.map((b) => [b.id, b]));
+      const layerLocked = (layerId: string) =>
+        Boolean(state.project.layers.find((l) => l.id === layerId)?.locked);
+
+      let project = state.project;
+      for (const id of selectedBones) {
+        const bone = bonesById.get(id);
+        if (!bone || layerLocked(bone.layerId)) continue;
+        if (boneHasSelectedAncestor(bone, selectedBones, bonesById)) continue;
+        const local = getBoneLocal(bone, anim, state.time, useAnim);
+        const parentWorld = bone.parentId ? world.get(bone.parentId) : null;
+        const delta = parentWorld
+          ? worldDeltaToLocal(
+              parentWorld.worldRotation,
+              parentWorld.worldScaleX,
+              parentWorld.worldScaleY,
+              action.dx,
+              action.dy,
+            )
+          : { x: action.dx, y: action.dy };
+        const nextLocal = { x: local.x + delta.x, y: local.y + delta.y };
+        if (!useAnim) {
+          project = {
+            ...project,
+            bones: project.bones.map((b) =>
+              b.id === bone.id ? { ...b, rest: { ...b.rest, ...nextLocal } } : b,
+            ),
+          };
+        } else {
+          const keys = anim.boneTracks[bone.id] ?? [];
+          const shouldKey =
+            state.autoKey ||
+            keys.some((k) => Math.abs(k.time - state.time) <= 1);
+          if (shouldKey) {
+            const sampled = sampleBoneTrack(
+              activeAnim(project).boneTracks[bone.id],
+              state.time,
+              bone.rest,
+            );
+            project = ensureBoneKey(
+              project,
+              bone.id,
+              state.time,
+              { ...sampled, ...nextLocal },
+              state.defaultCurve,
+            );
+          }
+        }
+      }
+
+      const selectedSprites = new Set(
+        items.filter((item) => item.kind === "sprite").map((item) => item.id),
+      );
+      project = {
+        ...project,
+        sprites: project.sprites.map((sprite) => {
+          if (!selectedSprites.has(sprite.id) || layerLocked(sprite.layerId)) {
+            return sprite;
+          }
+          if (sprite.boneId) {
+            const bone = bonesById.get(sprite.boneId);
+            if (
+              bone &&
+              (selectedBones.has(bone.id) ||
+                boneHasSelectedAncestor(bone, selectedBones, bonesById))
+            ) {
+              return sprite;
+            }
+            const boneWorld = sprite.boneId ? world.get(sprite.boneId) : null;
+            if (boneWorld) {
+              const delta = worldDeltaToLocal(
+                boneWorld.worldRotation,
+                boneWorld.worldScaleX,
+                boneWorld.worldScaleY,
+                action.dx,
+                action.dy,
+              );
+              return {
+                ...sprite,
+                local: {
+                  ...sprite.local,
+                  x: sprite.local.x + delta.x,
+                  y: sprite.local.y + delta.y,
+                },
+              };
+            }
+          }
+          return {
+            ...sprite,
+            local: {
+              ...sprite.local,
+              x: sprite.local.x + action.dx,
+              y: sprite.local.y + action.dy,
+            },
+          };
+        }),
+      };
+
+      return { ...state, ...hist, project };
+    }
     case "SET_TOOL":
       return { ...state, tool: action.tool };
     case "SET_MODE":
@@ -596,57 +752,45 @@ function reducer(state: EditorState, action: Action): EditorState {
       };
     }
     case "DELETE_SELECTION": {
-      if (!state.selection) return state;
+      if (!state.selection || state.selection.kind === "camera") return state;
+      const items = selectionItems(state.selection);
+      if (!items.length) return state;
       const hist = pushPast(state);
-      if (state.selection.kind === "bone") {
-        const id = state.selection.id;
-        const bone = state.project.bones.find((b) => b.id === id);
-        if (!bone || (bone.parentId === null && state.project.bones.filter((b) => b.layerId === bone.layerId && !b.parentId).length <= 1 && state.project.bones.length === 1)) {
-          if (!bone?.parentId && state.project.bones.length <= 1) return state;
+      const boneIds = items.filter((i) => i.kind === "bone").map((i) => i.id);
+      const spriteIds = new Set(
+        items.filter((i) => i.kind === "sprite").map((i) => i.id),
+      );
+      const removeIds = new Set<string>();
+      const queue = [...boneIds];
+      while (queue.length) {
+        const cur = queue.pop()!;
+        if (removeIds.has(cur)) continue;
+        removeIds.add(cur);
+        for (const b of state.project.bones) {
+          if (b.parentId === cur) queue.push(b.id);
         }
-        if (!bone) return state;
-        const removeIds = new Set<string>([id]);
-        const queue = [id];
-        while (queue.length) {
-          const cur = queue.pop()!;
-          for (const b of state.project.bones) {
-            if (b.parentId === cur && !removeIds.has(b.id)) {
-              removeIds.add(b.id);
-              queue.push(b.id);
-            }
-          }
-        }
-        const bones = state.project.bones.filter((b) => !removeIds.has(b.id));
-        if (!bones.length) return state;
-        const sprites = state.project.sprites.map((s) =>
-          s.boneId && removeIds.has(s.boneId) ? { ...s, boneId: null } : s,
-        );
-        const animations = state.project.animations.map((a) => {
-          const boneTracks = { ...a.boneTracks };
-          for (const rid of removeIds) delete boneTracks[rid];
-          return { ...a, boneTracks };
-        });
-        return {
-          ...state,
-          ...hist,
-          project: { ...state.project, bones, sprites, animations },
-          selection: null,
-        };
       }
-      if (state.selection.kind !== "sprite") return state;
-      const sid = state.selection.id;
+      let bones = state.project.bones.filter((b) => !removeIds.has(b.id));
+      if (!bones.length) bones = state.project.bones.slice(0, 1);
+      const keptBoneIds = new Set(bones.map((b) => b.id));
+      const sprites = state.project.sprites
+        .filter((s) => !spriteIds.has(s.id))
+        .map((s) =>
+          s.boneId && !keptBoneIds.has(s.boneId) ? { ...s, boneId: null } : s,
+        );
+      const animations = state.project.animations.map((a) => {
+        const boneTracks = { ...a.boneTracks };
+        for (const rid of removeIds) {
+          if (!keptBoneIds.has(rid)) delete boneTracks[rid];
+        }
+        const spriteTracks = { ...a.spriteTracks };
+        for (const sid of spriteIds) delete spriteTracks[sid];
+        return { ...a, boneTracks, spriteTracks };
+      });
       return {
         ...state,
         ...hist,
-        project: {
-          ...state.project,
-          sprites: state.project.sprites.filter((s) => s.id !== sid),
-          animations: state.project.animations.map((a) => {
-            const spriteTracks = { ...a.spriteTracks };
-            delete spriteTracks[sid];
-            return { ...a, spriteTracks };
-          }),
-        },
+        project: { ...state.project, bones, sprites, animations },
         selection: null,
       };
     }

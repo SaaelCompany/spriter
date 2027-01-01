@@ -211,10 +211,14 @@ export type EditMode = "setup" | "animate";
 /** Edit a single clip vs preview/edit the assembled cartoon. */
 export type PlayMode = "animation" | "composition";
 
-export type Selection =
+export type SelectionItem =
   | { kind: "bone"; id: string }
-  | { kind: "sprite"; id: string }
+  | { kind: "sprite"; id: string };
+
+export type Selection =
+  | SelectionItem
   | { kind: "camera" }
+  | { kind: "multi"; items: SelectionItem[] }
   | null;
 
 export type WorldTransform = Transform & {

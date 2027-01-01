@@ -189,7 +189,136 @@ export function hitTestBone(
   return best;
 }
 
-/** Bones whose joint or tip lies inside an axis-aligned world rect. */
+export function worldDeltaToLocal(
+  rotation: number,
+  scaleX: number,
+  scaleY: number,
+  dx: number,
+  dy: number,
+): { x: number; y: number } {
+  const r = -rotation * DEG;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const rx = dx * c - dy * s;
+  const ry = dx * s + dy * c;
+  return { x: rx / (scaleX || 1e-6), y: ry / (scaleY || 1e-6) };
+}
+
+export function boneHasSelectedAncestor(
+  bone: Bone,
+  selectedBoneIds: Set<string>,
+  bonesById: Map<string, Bone>,
+): boolean {
+  let parentId = bone.parentId;
+  while (parentId) {
+    if (selectedBoneIds.has(parentId)) return true;
+    parentId = bonesById.get(parentId)?.parentId ?? null;
+  }
+  return false;
+}
+
+function rectNorm(x0: number, y0: number, x1: number, y1: number) {
+  return {
+    minX: Math.min(x0, x1),
+    maxX: Math.max(x0, x1),
+    minY: Math.min(y0, y1),
+    maxY: Math.max(y0, y1),
+  };
+}
+
+function pointInRect(
+  x: number,
+  y: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+) {
+  return x >= minX && x <= maxX && y >= minY && y <= maxY;
+}
+
+function segmentHitsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+) {
+  if (
+    pointInRect(x1, y1, minX, maxX, minY, maxY) ||
+    pointInRect(x2, y2, minX, maxX, minY, maxY)
+  ) {
+    return true;
+  }
+  const edges: Array<[number, number, number, number]> = [
+    [minX, minY, maxX, minY],
+    [maxX, minY, maxX, maxY],
+    [maxX, maxY, minX, maxY],
+    [minX, maxY, minX, minY],
+  ];
+  return edges.some(([ax, ay, bx, by]) =>
+    segmentsIntersect(x1, y1, x2, y2, ax, ay, bx, by),
+  );
+}
+
+function segmentsIntersect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+) {
+  const orient = (
+    px: number,
+    py: number,
+    qx: number,
+    qy: number,
+    rx: number,
+    ry: number,
+  ) => (qy - py) * (rx - qx) - (qx - px) * (ry - qy);
+  const onSeg = (
+    px: number,
+    py: number,
+    qx: number,
+    qy: number,
+    rx: number,
+    ry: number,
+  ) =>
+    Math.min(px, rx) <= qx &&
+    qx <= Math.max(px, rx) &&
+    Math.min(py, ry) <= qy &&
+    qy <= Math.max(py, ry);
+  const o1 = orient(ax, ay, bx, by, cx, cy);
+  const o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay);
+  const o4 = orient(cx, cy, dx, dy, bx, by);
+  if (o1 === 0 && onSeg(ax, ay, cx, cy, bx, by)) return true;
+  if (o2 === 0 && onSeg(ax, ay, dx, dy, bx, by)) return true;
+  if (o3 === 0 && onSeg(cx, cy, ax, ay, dx, dy)) return true;
+  if (o4 === 0 && onSeg(cx, cy, bx, by, dx, dy)) return true;
+  return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+function aabbHitsRect(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  rMinX: number,
+  rMaxX: number,
+  rMinY: number,
+  rMaxY: number,
+) {
+  return minX <= rMaxX && maxX >= rMinX && minY <= rMaxY && maxY >= rMinY;
+}
+
+/** Bones whose segment intersects an axis-aligned world rect. */
 export function bonesInRect(
   world: Map<string, WorldTransform>,
   bones: Bone[],
@@ -198,22 +327,19 @@ export function bonesInRect(
   x1: number,
   y1: number,
 ): string[] {
-  const minX = Math.min(x0, x1);
-  const maxX = Math.max(x0, x1);
-  const minY = Math.min(y0, y1);
-  const maxY = Math.max(y0, y1);
-  const inside = (x: number, y: number) =>
-    x >= minX && x <= maxX && y >= minY && y <= maxY;
+  const { minX, maxX, minY, maxY } = rectNorm(x0, y0, x1, y1);
   const hits: string[] = [];
   for (const bone of bones) {
     const w = world.get(bone.id);
     if (!w) continue;
-    if (inside(w.worldX, w.worldY) || inside(w.tipX, w.tipY)) hits.push(bone.id);
+    if (segmentHitsRect(w.worldX, w.worldY, w.tipX, w.tipY, minX, maxX, minY, maxY)) {
+      hits.push(bone.id);
+    }
   }
   return hits;
 }
 
-/** Sprites whose pivot lies inside an axis-aligned world rect. */
+/** Sprites whose drawn bounds intersect an axis-aligned world rect. */
 export function spritesInRect(
   sprites: SpriteSlot[],
   boneWorld: Map<string, WorldTransform>,
@@ -225,19 +351,61 @@ export function spritesInRect(
   x1: number,
   y1: number,
 ): string[] {
-  const minX = Math.min(x0, x1);
-  const maxX = Math.max(x0, x1);
-  const minY = Math.min(y0, y1);
-  const maxY = Math.max(y0, y1);
+  const { minX, maxX, minY, maxY } = rectNorm(x0, y0, x1, y1);
   const hits: string[] = [];
   for (const sprite of sprites) {
     const w = getSpriteWorld(sprite, boneWorld, animation, time, useAnimation);
     if (!w.visible) continue;
-    if (w.x >= minX && w.x <= maxX && w.y >= minY && w.y <= maxY) {
+    const corners = spriteWorldCorners(sprite, w);
+    const xs = corners.map((c) => c.x);
+    const ys = corners.map((c) => c.y);
+    if (
+      aabbHitsRect(
+        Math.min(...xs),
+        Math.max(...xs),
+        Math.min(...ys),
+        Math.max(...ys),
+        minX,
+        maxX,
+        minY,
+        maxY,
+      )
+    ) {
       hits.push(sprite.id);
     }
   }
   return hits;
+}
+
+function spriteWorldCorners(
+  sprite: SpriteSlot,
+  world: {
+    x: number;
+    y: number;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+  },
+) {
+  const left = -sprite.width * sprite.pivotX;
+  const top = -sprite.height * sprite.pivotY;
+  const locals = [
+    { x: left, y: top },
+    { x: left + sprite.width, y: top },
+    { x: left + sprite.width, y: top + sprite.height },
+    { x: left, y: top + sprite.height },
+  ];
+  return locals.map((p) => {
+    const sx = p.x * world.scaleX;
+    const sy = p.y * world.scaleY;
+    const r = world.rotation * DEG;
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    return {
+      x: world.x + sx * c - sy * s,
+      y: world.y + sx * s + sy * c,
+    };
+  });
 }
 
 function distanceToSegment(

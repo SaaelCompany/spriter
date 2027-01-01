@@ -1,4 +1,5 @@
 import { Film, Layers, ListTree, Plus } from "lucide-react";
+import { primaryBoneId } from "../engine/selection";
 import { useStore } from "../store";
 import { Hierarchy } from "./Hierarchy";
 import { LayersPanel } from "./LayersPanel";
@@ -40,8 +41,7 @@ export function LeftSidebar() {
             onClick={() =>
               dispatch({
                 type: "ADD_SPRITE",
-                boneId:
-                  state.selection?.kind === "bone" ? state.selection.id : null,
+                boneId: primaryBoneId(state.selection),
               })
             }
           >
