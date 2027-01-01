@@ -12,7 +12,15 @@ import { angleBetween, DEG, dist } from "../engine/math";
 import { resolveCameraPose } from "../engine/camera";
 import { readImageFiles } from "../engine/files";
 import { drawScene, screenToWorld, type ViewCamera } from "../engine/render";
+import {
+  isItemSelected,
+  makeSelection,
+  primaryBoneId,
+  selectionItems,
+  toggleSelectionItem,
+} from "../engine/selection";
 import { usePlaybackPose, useStore } from "../store";
+import type { SelectionItem } from "../types";
 
 type DragState =
   | {
@@ -54,10 +62,10 @@ type DragState =
       tipId: string;
     }
   | {
-      kind: "moveSprite";
-      id: string;
+      kind: "moveSelection";
       lastX: number;
       lastY: number;
+      items: SelectionItem[];
     }
   | { kind: "moveCamera" }
   | {
@@ -71,6 +79,7 @@ type DragState =
       startWorldY: number;
       startScreenX: number;
       startScreenY: number;
+      additive: boolean;
     };
 
 export function Viewport() {
@@ -130,11 +139,7 @@ export function Viewport() {
           state.onionSkin &&
           pose.useAnimation &&
           state.playMode === "animation",
-        selectionId:
-          state.selection && state.selection.kind !== "camera"
-            ? state.selection.id
-            : null,
-        selectionKind: state.selection?.kind ?? null,
+        selection: state.selection,
         animation: pose.animation,
         cam: {
           zoom: state.zoom,
@@ -202,7 +207,7 @@ export function Viewport() {
       useAnim,
     );
 
-    if (e.button === 1 || state.tool === "pan" || e.shiftKey) {
+    if (e.button === 1 || state.tool === "pan") {
       dragRef.current = {
         kind: "pan",
         startX: e.clientX,
@@ -213,46 +218,8 @@ export function Viewport() {
       return;
     }
 
-    if (state.tool === "marquee") {
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      dragRef.current = {
-        kind: "marquee",
-        startWorldX: world.x,
-        startWorldY: world.y,
-        startScreenX: sx,
-        startScreenY: sy,
-      };
-      setMarqueeBox({ left: sx, top: sy, width: 0, height: 0 });
-      return;
-    }
-
-    if (
-      state.selection?.kind === "camera" ||
-      (e.altKey && state.tool === "select")
-    ) {
-      dispatch({ type: "SELECT", selection: { kind: "camera" } });
-      dispatch({ type: "PUSH_HISTORY" });
-      if (state.tool === "rotate") {
-        const canvas = canvasRef.current!;
-        const rect = canvas.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2 + state.panX;
-        const cy = rect.top + rect.height / 2 + state.panY;
-        dragRef.current = {
-          kind: "rotateCamera",
-          startAngle: Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI),
-          startRotation: scenePose.rotation,
-        };
-      } else {
-        dragRef.current = { kind: "moveCamera" };
-      }
-      return;
-    }
-
     if (state.tool === "addBone") {
-      const parentId =
-        state.selection?.kind === "bone" ? state.selection.id : null;
+      const parentId = primaryBoneId(state.selection);
       const parentWorld = parentId ? worldMap.get(parentId) : null;
       dragRef.current = {
         kind: "addBone",
@@ -265,9 +232,8 @@ export function Viewport() {
 
     if (state.tool === "ik") {
       const tip =
-        state.selection?.kind === "bone"
-          ? state.selection.id
-          : hitTestBone(worldMap, state.project.bones, world.x, world.y, 14);
+        primaryBoneId(state.selection) ??
+        hitTestBone(worldMap, state.project.bones, world.x, world.y, 14);
       if (tip && findIkChain(state.project.bones, tip)) {
         dispatch({ type: "SELECT", selection: { kind: "bone", id: tip } });
         dispatch({ type: "PUSH_HISTORY" });
@@ -284,7 +250,6 @@ export function Viewport() {
       const layer = state.project.layers.find((l) => l.id === s.layerId);
       return layer?.visible !== false && !layer?.locked && s.visible;
     });
-    const boneId = hitTestBone(worldMap, visibleBones, world.x, world.y, 12);
     const spriteId = hitTestSprite(
       visibleSprites,
       worldMap,
@@ -294,50 +259,94 @@ export function Viewport() {
       world.x,
       world.y,
     );
+    const boneId = state.showBones
+      ? hitTestBone(worldMap, visibleBones, world.x, world.y, 12)
+      : null;
+    const hit: SelectionItem | null = spriteId
+      ? { kind: "sprite", id: spriteId }
+      : boneId
+        ? { kind: "bone", id: boneId }
+        : null;
 
-    if (boneId) {
-      const bone = state.project.bones.find((b) => b.id === boneId);
-      if (bone && layerLocked(bone.layerId)) return;
-      dispatch({ type: "SELECT", selection: { kind: "bone", id: boneId } });
+    if (hit) {
+      if (hit.kind === "bone") {
+        const bone = state.project.bones.find((b) => b.id === hit.id);
+        if (bone && layerLocked(bone.layerId)) return;
+      }
+      let nextSelection = state.selection;
+      if (e.shiftKey) {
+        nextSelection = toggleSelectionItem(state.selection, hit);
+        dispatch({ type: "SELECT", selection: nextSelection });
+      } else if (!isItemSelected(state.selection, hit.kind, hit.id)) {
+        nextSelection = hit;
+        dispatch({ type: "SELECT", selection: hit });
+      }
       dispatch({ type: "PUSH_HISTORY" });
-      const w = worldMap.get(boneId)!;
+      if (hit.kind === "bone" && (state.tool === "rotate" || state.tool === "scale")) {
+        const w = worldMap.get(hit.id)!;
+        if (state.tool === "rotate") {
+          dragRef.current = {
+            kind: "rotateBone",
+            id: hit.id,
+            originX: w.worldX,
+            originY: w.worldY,
+          };
+        } else {
+          dragRef.current = {
+            kind: "scaleBone",
+            id: hit.id,
+            startDist: Math.max(1, dist(world, { x: w.worldX, y: w.worldY })),
+            startScaleX: w.scaleX,
+            startScaleY: w.scaleY,
+            originX: w.worldX,
+            originY: w.worldY,
+          };
+        }
+        return;
+      }
+      dragRef.current = {
+        kind: "moveSelection",
+        lastX: world.x,
+        lastY: world.y,
+        items: selectionItems(nextSelection),
+      };
+      return;
+    }
+
+    if (
+      state.selection?.kind === "camera" ||
+      (e.altKey && state.tool === "select")
+    ) {
+      dispatch({ type: "SELECT", selection: { kind: "camera" } });
+      dispatch({ type: "PUSH_HISTORY" });
       if (state.tool === "rotate") {
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2 + state.panX;
+        const cy = rect.top + rect.height / 2 + state.panY;
         dragRef.current = {
-          kind: "rotateBone",
-          id: boneId,
-          originX: w.worldX,
-          originY: w.worldY,
-        };
-      } else if (state.tool === "scale") {
-        dragRef.current = {
-          kind: "scaleBone",
-          id: boneId,
-          startDist: Math.max(1, dist(world, { x: w.worldX, y: w.worldY })),
-          startScaleX: w.scaleX,
-          startScaleY: w.scaleY,
-          originX: w.worldX,
-          originY: w.worldY,
+          kind: "rotateCamera",
+          startAngle: Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI),
+          startRotation: scenePose.rotation,
         };
       } else {
-        dragRef.current = {
-          kind: "moveBone",
-          id: boneId,
-          lastX: world.x,
-          lastY: world.y,
-        };
+        dragRef.current = { kind: "moveCamera" };
       }
       return;
     }
 
-    if (spriteId) {
-      dispatch({ type: "SELECT", selection: { kind: "sprite", id: spriteId } });
-      dispatch({ type: "PUSH_HISTORY" });
+    if (state.tool === "marquee" || state.tool === "select") {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
       dragRef.current = {
-        kind: "moveSprite",
-        id: spriteId,
-        lastX: world.x,
-        lastY: world.y,
+        kind: "marquee",
+        startWorldX: world.x,
+        startWorldY: world.y,
+        startScreenX: sx,
+        startScreenY: sy,
+        additive: e.shiftKey,
       };
+      setMarqueeBox({ left: sx, top: sy, width: 0, height: 0 });
       return;
     }
 
@@ -373,28 +382,17 @@ export function Viewport() {
       return;
     }
 
-    if (drag.kind === "moveBone") {
-      const bone = state.project.bones.find((b) => b.id === drag.id);
-      if (!bone) return;
-      const local = getBoneLocal(bone, anim, state.time, useAnim);
+    if (drag.kind === "moveSelection") {
       const dx = world.x - drag.lastX;
       const dy = world.y - drag.lastY;
       drag.lastX = world.x;
       drag.lastY = world.y;
-      if (state.mode === "setup") {
+      if (dx || dy) {
         dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          rest: { x: local.x + dx, y: local.y + dy },
-          recordHistory: false,
-        });
-      } else {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          animate: { x: local.x + dx, y: local.y + dy },
+          type: "MOVE_SELECTION",
+          dx,
+          dy,
+          items: drag.items,
           recordHistory: false,
         });
       }
@@ -522,22 +520,6 @@ export function Viewport() {
       return;
     }
 
-    if (drag.kind === "moveSprite") {
-      const sprite = state.project.sprites.find((s) => s.id === drag.id);
-      if (!sprite) return;
-      const dx = world.x - drag.lastX;
-      const dy = world.y - drag.lastY;
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      dispatch({
-        type: "UPDATE_SPRITE",
-        id: sprite.id,
-        patch: {},
-        local: { x: sprite.local.x + dx, y: sprite.local.y + dy },
-        recordHistory: false,
-      });
-      return;
-    }
 
     if (drag.kind === "moveCamera") {
       const scenePose = resolveCameraPose(
@@ -625,13 +607,6 @@ export function Viewport() {
         end.x,
         end.y,
       );
-      if (boneHits.length) {
-        dispatch({
-          type: "SELECT",
-          selection: { kind: "bone", id: boneHits[0] },
-        });
-        return;
-      }
       const spriteHits = spritesInRect(
         visibleSprites,
         worldMap,
@@ -643,14 +618,20 @@ export function Viewport() {
         end.x,
         end.y,
       );
-      if (spriteHits.length) {
-        dispatch({
-          type: "SELECT",
-          selection: { kind: "sprite", id: spriteHits[0] },
-        });
+      const hits: SelectionItem[] = [
+        ...boneHits.map((id) => ({ kind: "bone" as const, id })),
+        ...spriteHits.map((id) => ({ kind: "sprite" as const, id })),
+      ];
+      const tiny =
+        Math.hypot(end.x - drag.startWorldX, end.y - drag.startWorldY) < 2;
+      if (tiny && !hits.length) {
+        if (!drag.additive) dispatch({ type: "SELECT", selection: null });
         return;
       }
-      dispatch({ type: "SELECT", selection: null });
+      const next = makeSelection(
+        drag.additive ? [...selectionItems(state.selection), ...hits] : hits,
+      );
+      dispatch({ type: "SELECT", selection: next });
     }
   };
 

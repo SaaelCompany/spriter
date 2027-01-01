@@ -4,9 +4,11 @@ import type {
   CameraPose,
   ImageAsset,
   Project,
+  Selection,
   WorldTransform,
 } from "../types";
 import { computeWorldTransforms, getSpriteWorld } from "./bones";
+import { selectedBoneIds, selectedSpriteIds } from "./selection";
 import {
   applyCameraViewTransform,
   resolveCameraPose,
@@ -80,8 +82,7 @@ export function drawScene(
     showCamera: boolean;
     cameraCrop: boolean;
     onionSkin: boolean;
-    selectionId: string | null;
-    selectionKind: "bone" | "sprite" | "camera" | null;
+    selection: Selection;
     cam: ViewCamera;
     animation?: Animation | null;
     ghostAlpha?: number;
@@ -143,18 +144,11 @@ export function drawScene(
         contentAnim,
         contentTime,
         opts.useAnimation,
-        opts.selectionId,
-        opts.selectionKind,
+        selectedSpriteIds(opts.selection),
       );
       if (opts.showBones) {
         const layerBones = project.bones.filter((b) => b.layerId === layer.id);
-        drawBones(
-          ctx,
-          layerBones,
-          world,
-          opts.selectionId,
-          opts.selectionKind,
-        );
+        drawBones(ctx, layerBones, world, selectedBoneIds(opts.selection));
       }
       ctx.restore();
     }
@@ -186,7 +180,7 @@ export function drawScene(
     if (opts.showCamera) {
       ctx.save();
       applyCameraViewTransform(ctx, pose);
-      drawCameraFrame(ctx, cw, ch, opts.selectionKind === "camera");
+      drawCameraFrame(ctx, cw, ch, opts.selection?.kind === "camera");
       ctx.restore();
     }
   } else {
@@ -203,7 +197,7 @@ export function drawScene(
       ctx.rotate(pose.rotation * DEG);
       const fw = cw / (pose.zoom || 1);
       const fh = ch / (pose.zoom || 1);
-      drawCameraFrame(ctx, fw, fh, opts.selectionKind === "camera");
+      drawCameraFrame(ctx, fw, fh, opts.selection?.kind === "camera");
       // Dim outside
       ctx.fillStyle = "rgba(8, 12, 10, 0.55)";
       ctx.beginPath();
@@ -237,8 +231,7 @@ function drawOnion(
     anim,
     t,
     true,
-    null,
-    null,
+    new Set(),
   );
   ctx.restore();
 }
@@ -308,8 +301,7 @@ function drawSprites(
   anim: Animation | null,
   time: number,
   useAnimation: boolean,
-  selectionId: string | null,
-  selectionKind: "bone" | "sprite" | "camera" | null,
+  selectedIds: Set<string>,
 ) {
   const sorted = [...sprites].sort((a, b) => a.zIndex - b.zIndex);
   for (const sprite of sorted) {
@@ -335,7 +327,7 @@ function drawSprites(
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
-    if (selectionKind === "sprite" && selectionId === sprite.id) {
+    if (selectedIds.has(sprite.id)) {
       ctx.strokeStyle = "#7ee0c3";
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
@@ -350,13 +342,12 @@ function drawBones(
   ctx: CanvasRenderingContext2D,
   bones: Bone[],
   world: Map<string, WorldTransform>,
-  selectionId: string | null,
-  selectionKind: "bone" | "sprite" | "camera" | null,
+  selectedIds: Set<string>,
 ) {
   for (const bone of bones) {
     const w = world.get(bone.id);
     if (!w) continue;
-    const selected = selectionKind === "bone" && selectionId === bone.id;
+    const selected = selectedIds.has(bone.id);
     ctx.save();
     ctx.lineWidth = selected ? 3.5 : 2.2;
     ctx.strokeStyle = selected ? "#7ee0c3" : bone.color;
@@ -435,8 +426,7 @@ export function drawExportFrame(
     showCamera: false,
     cameraCrop: true,
     onionSkin: false,
-    selectionId: null,
-    selectionKind: null,
+    selection: null,
     animation: animation ?? null,
     cam: { zoom: 1, panX: 0, panY: 0, width: w, height: h },
   });

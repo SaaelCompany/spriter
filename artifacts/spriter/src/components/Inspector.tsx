@@ -1,4 +1,5 @@
 import { getBoneLocal } from "../engine/bones";
+import { selectionItems } from "../engine/selection";
 import { useActiveAnimation, useStore } from "../store";
 import { CameraPanel } from "./CameraPanel";
 
@@ -19,6 +20,26 @@ export function Inspector() {
           </>
         )}
         <CameraPanel />
+        <AnimSettings />
+      </aside>
+    );
+  }
+
+  if (sel.kind === "multi") {
+    const items = selectionItems(sel);
+    const bones = items.filter((i) => i.kind === "bone").length;
+    const sprites = items.filter((i) => i.kind === "sprite").length;
+    return (
+      <aside className="panel inspector">
+        <div className="panel-head">
+          <h2>Выделение</h2>
+        </div>
+        <p className="muted pad">
+          {items.length} объект(ов): {bones} кост., {sprites} спрайт.
+        </p>
+        <p className="muted pad tiny">
+          Перетащите любой выделенный объект на холсте, чтобы сдвинуть всю группу.
+        </p>
         <AnimSettings />
       </aside>
     );
