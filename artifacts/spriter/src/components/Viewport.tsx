@@ -250,9 +250,6 @@ export function Viewport() {
       const layer = state.project.layers.find((l) => l.id === s.layerId);
       return layer?.visible !== false && !layer?.locked && s.visible;
     });
-    const boneNear = state.showBones
-      ? hitTestBone(worldMap, visibleBones, world.x, world.y, 6)
-      : null;
     const spriteId = hitTestSprite(
       visibleSprites,
       worldMap,
@@ -265,13 +262,11 @@ export function Viewport() {
     const boneId = state.showBones
       ? hitTestBone(worldMap, visibleBones, world.x, world.y, 12)
       : null;
-    const hit: SelectionItem | null = boneNear
-      ? { kind: "bone", id: boneNear }
-      : spriteId
-        ? { kind: "sprite", id: spriteId }
-        : boneId
-          ? { kind: "bone", id: boneId }
-          : null;
+    const hit: SelectionItem | null = spriteId
+      ? { kind: "sprite", id: spriteId }
+      : boneId
+        ? { kind: "bone", id: boneId }
+        : null;
 
     if (hit) {
       if (hit.kind === "bone") {

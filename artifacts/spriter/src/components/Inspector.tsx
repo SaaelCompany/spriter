@@ -40,7 +40,6 @@ export function Inspector() {
         <p className="muted pad tiny">
           Перетащите любой выделенный объект на холсте, чтобы сдвинуть всю группу.
         </p>
-        <CameraPanel />
         <AnimSettings />
       </aside>
     );
