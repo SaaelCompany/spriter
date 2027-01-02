@@ -1,7 +1,8 @@
 import { useRef, useEffect, useCallback, useState } from "react";
 import { ProjectState, WorldTransform, Bone, SpriteSlot } from "@/spriter/types";
 import { Action, spriteTransformOf } from "@/spriter/reducer";
-import { drawScene, hitTestSprite, spriteWorldOrigin } from "@/spriter/canvas";
+import { drawScene, hitTestSprite, hitTestSpriteHandle, spritePivotLocal, spriteWorldOrigin } from "@/spriter/canvas";
+import { importSpriteFiles } from "@/spriter/spriteImport";
 import { computeWorldTransforms, degToRad, radToDeg } from "@/spriter/transforms";
 import { solveIK2Bone } from "@/spriter/ik";
 import { resolveView } from "@/spriter/resolve";
@@ -39,6 +40,9 @@ interface DragState {
   startDist: number;
   startSlot: SpriteSlot | null;
   useKeyframe: boolean;
+  scaleFromHandle: boolean;
+  startHandleX: number;
+  startHandleY: number;
 }
 
 function screenToWorld(sx: number, sy: number, canvas: HTMLCanvasElement, state: ProjectState) {
@@ -95,6 +99,7 @@ export default function Viewport({ state, dispatch }: Props) {
     startBoneLen: 50, startBoneScaleX: 1, startBoneScaleY: 1, startBoneAlpha: 1,
     startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0, startDist: 1,
     startSlot: null, useKeyframe: false,
+    scaleFromHandle: false, startHandleX: 0, startHandleY: 0,
   });
   const spaceDown = useRef(false);
 
@@ -173,6 +178,30 @@ export default function Viewport({ state, dispatch }: Props) {
     }
 
     const identityWt: WorldTransform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, alpha: 1 };
+    const selectedSlot = state.selectedSlotId ? view.slots.find(slot => slot.id === state.selectedSlotId) : null;
+    if (selectedSlot && (state.tool === "select" || state.tool === "scale")) {
+      const selectedBone = selectedSlot.boneId ? wts[selectedSlot.boneId] : identityWt;
+      const handle = selectedBone ? hitTestSpriteHandle(world.x, world.y, selectedSlot, selectedBone, state.zoom) : null;
+      if (handle && selectedBone) {
+        const origin = spriteWorldOrigin(selectedSlot, selectedBone);
+        drag.current = {
+          ...drag.current, active: true, type: "sprite-scale", boneId: null, slotId: selectedSlot.id, ikParentId: null,
+          startX: e.clientX, startY: e.clientY,
+          startWorldX: world.x, startWorldY: world.y,
+          startBoneX: selectedSlot.x, startBoneY: selectedSlot.y,
+          startBoneRot: selectedSlot.rotation, startBoneLen: 0,
+          startBoneScaleX: selectedSlot.scaleX, startBoneScaleY: selectedSlot.scaleY,
+          startBoneAlpha: selectedSlot.alpha,
+          startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+          startDist: Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y)),
+          startSlot: selectedSlot,
+          useKeyframe: slotHasTimeline(state, selectedSlot.id) || state.autoKey,
+          scaleFromHandle: true, startHandleX: handle.x, startHandleY: handle.y,
+        };
+        return;
+      }
+    }
+
     let hitSlot: SpriteSlot | null = null;
     const sorted = [...view.slots].sort((a, b) => b.zIndex - a.zIndex);
     for (const slot of sorted) {
@@ -272,6 +301,7 @@ export default function Viewport({ state, dispatch }: Props) {
         startDist: Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y)),
         startSlot: hitSlot,
         useKeyframe: slotHasTimeline(state, hitSlot.id) || state.autoKey,
+        scaleFromHandle: false, startHandleX: 0, startHandleY: 0,
       };
       return;
     }
@@ -333,13 +363,23 @@ export default function Viewport({ state, dispatch }: Props) {
         if (state.snap) delta = Math.round(delta / 15) * 15;
         applySlotEdit(state, dispatch, d.slotId, { rotation: d.startBoneRot + delta });
       } else if (d.type === "sprite-scale") {
-        const origin = spriteWorldOrigin(slot, boneWt);
-        const dist = Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y));
-        const factor = dist / d.startDist;
-        applySlotEdit(state, dispatch, d.slotId, {
-          scaleX: Math.max(0.05, d.startBoneScaleX * factor),
-          scaleY: Math.max(0.05, d.startBoneScaleY * factor),
-        });
+        if (d.scaleFromHandle && d.startSlot) {
+          const local = spritePivotLocal(world.x, world.y, d.startSlot, boneWt);
+          const scaleX = Math.abs(d.startHandleX) < 0.001 ? d.startBoneScaleX : d.startBoneScaleX * (local.x / d.startHandleX);
+          const scaleY = Math.abs(d.startHandleY) < 0.001 ? d.startBoneScaleY : d.startBoneScaleY * (local.y / d.startHandleY);
+          applySlotEdit(state, dispatch, d.slotId, {
+            scaleX: Math.max(0.05, Math.abs(scaleX)),
+            scaleY: Math.max(0.05, Math.abs(scaleY)),
+          });
+        } else {
+          const origin = spriteWorldOrigin(slot, boneWt);
+          const dist = Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y));
+          const factor = dist / d.startDist;
+          applySlotEdit(state, dispatch, d.slotId, {
+            scaleX: Math.max(0.05, d.startBoneScaleX * factor),
+            scaleY: Math.max(0.05, d.startBoneScaleY * factor),
+          });
+        }
       }
       return;
     }
@@ -436,6 +476,18 @@ export default function Viewport({ state, dispatch }: Props) {
         onMouseLeave={onMouseUp}
         onWheel={onWheel}
         onContextMenu={e => e.preventDefault()}
+        onDragOver={e => {
+          if ([...e.dataTransfer.types].includes("Files")) e.preventDefault();
+        }}
+        onDrop={e => {
+          const files = [...e.dataTransfer.files];
+          if (files.length === 0) return;
+          e.preventDefault();
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+          void importSpriteFiles(files, state, dispatch, { boneId: null, origin: world });
+        }}
         data-testid="viewport-canvas"
       />
       <div className="viewport-overlay">
@@ -444,6 +496,7 @@ export default function Viewport({ state, dispatch }: Props) {
         {state.isPlaying && <span className="playing-badge">PLAYING</span>}
         {state.tool === "ik" && <span className="tool-badge">IK</span>}
         {state.tool === "scale" && <span className="tool-badge">SCALE</span>}
+        {state.selectedSlotId && <span className="tool-badge">DRAG CORNER TO RESIZE</span>}
         {state.autoKey && <span className="autokey-badge">AUTO-KEY</span>}
         {!state.showBones && <span className="tool-badge">BONES HIDDEN</span>}
       </div>

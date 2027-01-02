@@ -14,9 +14,10 @@ interface Props {
   onOpen: () => void;
   onCopyKeys: () => void;
   onPasteKeys: () => void;
+  onImportImages: () => void;
 }
 
-export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canRedo, onNew, onOpen, onCopyKeys, onPasteKeys }: Props) {
+export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canRedo, onNew, onOpen, onCopyKeys, onPasteKeys, onImportImages }: Props) {
   const bgImageInputRef = useRef<HTMLInputElement>(null);
 
   const handleBgImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -42,6 +43,7 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
         { label: "New Project", shortcut: "Ctrl+N", action: onNew },
         { label: "Open Project...", shortcut: "Ctrl+O", action: onOpen },
         { label: "Save Project", shortcut: "Ctrl+S", action: () => saveProject(state) },
+        { label: "Import Images...", action: onImportImages },
         { separator: true },
         { label: "Export PNG / GIF / MP4 / WebM...", shortcut: "Ctrl+E", action: () => dispatch({ type: "SHOW_EXPORT_MODAL", payload: true }) },
       ]

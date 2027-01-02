@@ -118,7 +118,9 @@ export function drawScene(
     const boneWt = slot.boneId ? worldTransforms[slot.boneId] : identityWt;
     if (!boneWt) continue;
     const drawn = applyMouthImage(state, slot, mouth);
-    drawSprite(ctx, drawn, boneWt, overlay && state.selectedSlotId === slot.id, state.zoom);
+    const selected = overlay && state.selectedSlotId === slot.id;
+    drawSprite(ctx, drawn, boneWt, selected, state.zoom);
+    if (selected) drawSpriteHandles(ctx, drawn, boneWt, state.zoom);
   }
 
   if (showBones) {
@@ -379,6 +381,68 @@ export function hitTestSprite(
   const left = -slot.pivotX * w;
   const top = -slot.pivotY * h;
   return lx >= left && lx <= left + w && ly >= top && ly <= top + h;
+}
+
+export function spritePivotLocal(wx: number, wy: number, slot: SpriteSlot, boneWt: WorldTransform): { x: number; y: number } {
+  const dx = wx - boneWt.x;
+  const dy = wy - boneWt.y;
+  const rad = -degToRad(boneWt.rotation + slot.rotation);
+  const sx = boneWt.scaleX * slot.scaleX || 1;
+  const sy = boneWt.scaleY * slot.scaleY || 1;
+  return {
+    x: (dx * Math.cos(rad) - dy * Math.sin(rad)) / sx - slot.x,
+    y: (dx * Math.sin(rad) + dy * Math.cos(rad)) / sy - slot.y,
+  };
+}
+
+export function spriteCorners(slot: SpriteSlot, boneWt: WorldTransform): { x: number; y: number }[] {
+  const { w, h } = slotWorldSize(slot);
+  const locals = [
+    { x: -slot.pivotX * w, y: -slot.pivotY * h },
+    { x: (1 - slot.pivotX) * w, y: -slot.pivotY * h },
+    { x: -slot.pivotX * w, y: (1 - slot.pivotY) * h },
+    { x: (1 - slot.pivotX) * w, y: (1 - slot.pivotY) * h },
+  ];
+  const rad = degToRad(boneWt.rotation + slot.rotation);
+  const sx = boneWt.scaleX * slot.scaleX;
+  const sy = boneWt.scaleY * slot.scaleY;
+  return locals.map(corner => {
+    const ox = (slot.x + corner.x) * sx;
+    const oy = (slot.y + corner.y) * sy;
+    return {
+      x: boneWt.x + ox * Math.cos(rad) - oy * Math.sin(rad),
+      y: boneWt.y + ox * Math.sin(rad) + oy * Math.cos(rad),
+    };
+  });
+}
+
+export function hitTestSpriteHandle(wx: number, wy: number, slot: SpriteSlot, boneWt: WorldTransform, zoom: number): { x: number; y: number } | null {
+  const reach = 8 / Math.max(zoom, 0.05);
+  const corners = spriteCorners(slot, boneWt);
+  const { w, h } = slotWorldSize(slot);
+  const locals = [
+    { x: -slot.pivotX * w, y: -slot.pivotY * h },
+    { x: (1 - slot.pivotX) * w, y: -slot.pivotY * h },
+    { x: -slot.pivotX * w, y: (1 - slot.pivotY) * h },
+    { x: (1 - slot.pivotX) * w, y: (1 - slot.pivotY) * h },
+  ];
+  for (let i = 0; i < corners.length; i++) {
+    if (Math.hypot(wx - corners[i].x, wy - corners[i].y) <= reach) return locals[i];
+  }
+  return null;
+}
+
+function drawSpriteHandles(ctx: CanvasRenderingContext2D, slot: SpriteSlot, boneWt: WorldTransform, zoom: number) {
+  const size = 7 / zoom;
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#4a9eff";
+  ctx.lineWidth = 1.5 / zoom;
+  for (const corner of spriteCorners(slot, boneWt)) {
+    ctx.fillRect(corner.x - size / 2, corner.y - size / 2, size, size);
+    ctx.strokeRect(corner.x - size / 2, corner.y - size / 2, size, size);
+  }
+  ctx.restore();
 }
 
 export function spriteWorldOrigin(slot: SpriteSlot, boneWt: WorldTransform): { x: number; y: number } {

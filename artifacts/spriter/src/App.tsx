@@ -6,6 +6,7 @@ import { saveProject, loadProject } from "@/spriter/fileio";
 import { resolveView } from "@/spriter/resolve";
 import { loadAutosave, saveAutosave, clearAutosave } from "@/spriter/autosave";
 import { startAudioPlayback, stopAudioPlayback } from "@/spriter/audio";
+import { importSpriteFiles } from "@/spriter/spriteImport";
 import { getKeyClipboard, setKeyClipboard } from "@/spriter/keyClipboard";
 import MenuBar from "@/components/MenuBar";
 import Toolbar from "@/components/Toolbar";
@@ -76,6 +77,7 @@ export default function App() {
   const lastTimeRef = useRef<number>(0);
   const stateRef = useRef(state);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageImportRef = useRef<HTMLInputElement>(null);
   const restored = useRef(false);
   const [autosaveReady, setAutosaveReady] = useState(false);
   const [autosaveLabel, setAutosaveLabel] = useState("Autosave ready");
@@ -270,6 +272,7 @@ export default function App() {
         onOpen={() => fileInputRef.current?.click()}
         onCopyKeys={copyKeys}
         onPasteKeys={pasteKeys}
+        onImportImages={() => imageImportRef.current?.click()}
       />
       <Toolbar
         state={state}
@@ -286,6 +289,20 @@ export default function App() {
         <PropertiesPanel state={state} dispatch={dispatch} />
       </div>
       <Timeline state={state} dispatch={dispatch} onAddKeyframe={handleAddKeyframe} />
+      <input
+        ref={imageImportRef}
+        type="file"
+        accept="image/*"
+        multiple
+        style={{ display: "none" }}
+        data-testid="input-import-images"
+        onChange={e => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length === 0) return;
+          void importSpriteFiles(files, state, dispatch, { boneId: state.selectedBoneId ?? null });
+        }}
+      />
       <input
         ref={fileInputRef}
         type="file"

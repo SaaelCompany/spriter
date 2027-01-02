@@ -2,16 +2,33 @@ import { useState, useRef } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2, Image, Bone, GripVertical } from "lucide-react";
 import { ProjectState, SpriteSlot } from "@/spriter/types";
 import { Action } from "@/spriter/reducer";
-import { importImage } from "@/spriter/fileio";
 import { getDisplayedBone } from "@/spriter/boneEdit";
 import { readAudioFile } from "@/spriter/audio";
+import { importSpriteFiles } from "@/spriter/spriteImport";
 
 interface Props {
   state: ProjectState;
   dispatch: React.Dispatch<Action>;
 }
 
-function BoneNode({ boneId, state, dispatch, depth }: { boneId: string; state: ProjectState; dispatch: React.Dispatch<Action>; depth: number }) {
+const DRAG_KIND = "application/x-spriter-kind";
+const DRAG_ID = "application/x-spriter-id";
+
+function readDrag(e: React.DragEvent): { kind: string; id: string } {
+  return {
+    kind: e.dataTransfer.getData(DRAG_KIND),
+    id: e.dataTransfer.getData(DRAG_ID),
+  };
+}
+
+function BoneNode({ boneId, state, dispatch, depth, dragOverId, setDragOverId }: {
+  boneId: string;
+  state: ProjectState;
+  dispatch: React.Dispatch<Action>;
+  depth: number;
+  dragOverId: string | null;
+  setDragOverId: (id: string | null) => void;
+}) {
   const bone = state.entity.bones.find(b => b.id === boneId);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState("");
@@ -29,10 +46,36 @@ function BoneNode({ boneId, state, dispatch, depth }: { boneId: string; state: P
   return (
     <div>
       <div
-        className={`hierarchy-item${selected ? " selected" : ""}`}
-        style={{ paddingLeft: `${8 + depth * 14}px` }}
+        className={`hierarchy-item${selected ? " selected" : ""}${dragOverId === boneId ? " drag-over" : ""}`}
+        style={{ paddingLeft: `${8 + depth * 14}px`, cursor: "grab" }}
         onClick={() => dispatch({ type: "SELECT_BONE", payload: boneId })}
         onDoubleClick={handleDblClick}
+        draggable
+        onDragStart={e => {
+          e.dataTransfer.setData(DRAG_KIND, "bone");
+          e.dataTransfer.setData(DRAG_ID, boneId);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={e => {
+          if ([...e.dataTransfer.types].includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setDragOverId(boneId);
+        }}
+        onDragLeave={() => setDragOverId(null)}
+        onDrop={e => {
+          if (e.dataTransfer.files.length > 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const dragged = readDrag(e);
+          setDragOverId(null);
+          if (dragged.kind === "bone" && dragged.id && dragged.id !== boneId) {
+            dispatch({ type: "REPARENT_BONE", payload: { id: dragged.id, parentId: boneId } });
+          }
+          if (dragged.kind === "slot" && dragged.id) {
+            dispatch({ type: "UPDATE_SLOT", payload: { id: dragged.id, boneId } });
+          }
+        }}
         data-testid={`bone-item-${boneId}`}
       >
         {children.length > 0 ? (
@@ -50,7 +93,7 @@ function BoneNode({ boneId, state, dispatch, depth }: { boneId: string; state: P
         ) : <span className="item-label">{bone.name}</span>}
       </div>
       {!collapsed && children.map(c => (
-        <BoneNode key={c.id} boneId={c.id} state={state} dispatch={dispatch} depth={depth + 1} />
+        <BoneNode key={c.id} boneId={c.id} state={state} dispatch={dispatch} depth={depth + 1} dragOverId={dragOverId} setDragOverId={setDragOverId} />
       ))}
     </div>
   );
@@ -69,6 +112,8 @@ function SpriteList({ state, dispatch, imageInputRef, setPendingSlotId }: {
   const sortedSlots = [...state.entity.spriteSlots].sort((a, b) => a.zIndex - b.zIndex);
 
   const onDragStart = (e: React.DragEvent, slotId: string) => {
+    e.dataTransfer.setData(DRAG_KIND, "slot");
+    e.dataTransfer.setData(DRAG_ID, slotId);
     e.dataTransfer.setData("slotId", slotId);
     e.dataTransfer.effectAllowed = "move";
   };
@@ -89,7 +134,9 @@ function SpriteList({ state, dispatch, imageInputRef, setPendingSlotId }: {
 
   const onDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault();
-    const sourceId = e.dataTransfer.getData("slotId");
+    e.stopPropagation();
+    const dragged = readDrag(e);
+    const sourceId = dragged.kind === "slot" ? dragged.id : e.dataTransfer.getData("slotId");
     if (!sourceId || sourceId === targetId) { setDragOverIdState(null); return; }
 
     const newOrder = sortedSlots.map(s => s.id);
@@ -163,6 +210,7 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
   const pendingSlotId = useRef<string | null>(null);
   const [audioOpen, setAudioOpen] = useState(true);
   const [scenesOpen, setScenesOpen] = useState(true);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   const rootBones = state.entity.bones.filter(b => b.parentId === null);
 
@@ -190,23 +238,23 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
     const boneId = state.selectedBoneId ?? null;
     const pendingId = pendingSlotId.current;
     pendingSlotId.current = null;
-
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const base64 = await importImage(file);
-        const name = file.name.replace(/\.[^.]+$/, "") || undefined;
-        if (i === 0 && pendingId) {
-          dispatch({ type: "UPDATE_SLOT", payload: { id: pendingId, image: base64, name } });
-        } else {
-          dispatch({ type: "ADD_SLOT", payload: { boneId, name, image: base64 } });
-        }
-      }
-    } catch { }
+    await importSpriteFiles(files, state, dispatch, { boneId, pendingSlotId: pendingId });
   };
 
   return (
-    <div className="panel hierarchy-panel" data-testid="hierarchy-panel">
+    <div
+      className="panel hierarchy-panel"
+      data-testid="hierarchy-panel"
+      onDragOver={e => {
+        if ([...e.dataTransfer.types].includes("Files")) e.preventDefault();
+      }}
+      onDrop={e => {
+        const files = [...e.dataTransfer.files];
+        if (files.length === 0) return;
+        e.preventDefault();
+        void importSpriteFiles(files, state, dispatch, { boneId: state.selectedBoneId ?? null });
+      }}
+    >
       <input ref={imageInputRef} type="file" accept="image/*" multiple onChange={handleImageImport} style={{ display: "none" }} />
       <input
         ref={audioInputRef}
@@ -238,7 +286,25 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
       />
 
       {/* Bones */}
-      <div className="panel-section-header" onClick={() => setBonesOpen(!bonesOpen)}>
+      <div
+        className={`panel-section-header${dragOverId === "bones-root" ? " drag-over" : ""}`}
+        onClick={() => setBonesOpen(!bonesOpen)}
+        onDragOver={e => {
+          if ([...e.dataTransfer.types].includes("Files")) return;
+          e.preventDefault();
+          setDragOverId("bones-root");
+        }}
+        onDragLeave={() => setDragOverId(null)}
+        onDrop={e => {
+          if (e.dataTransfer.files.length > 0) return;
+          e.preventDefault();
+          const dragged = readDrag(e);
+          setDragOverId(null);
+          if (dragged.kind === "bone" && dragged.id) {
+            dispatch({ type: "REPARENT_BONE", payload: { id: dragged.id, parentId: null } });
+          }
+        }}
+      >
         {bonesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Bone size={12} />
         <span>Bones</span>
@@ -249,8 +315,9 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
       </div>
       {bonesOpen && (
         <div className="section-content">
-          {rootBones.map(b => <BoneNode key={b.id} boneId={b.id} state={state} dispatch={dispatch} depth={0} />)}
+          {rootBones.map(b => <BoneNode key={b.id} boneId={b.id} state={state} dispatch={dispatch} depth={0} dragOverId={dragOverId} setDragOverId={setDragOverId} />)}
           {rootBones.length === 0 && <div className="empty-hint">No bones. Add one above.</div>}
+          <div className="empty-hint">Drag a bone onto a bone to parent it. Drag a sprite onto a bone to bind it.</div>
         </div>
       )}
 
@@ -262,7 +329,7 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
         <div className="section-actions">
           <button
             className="icon-btn"
-            title="Import sprites"
+            title="Import images"
             onClick={e => {
               e.stopPropagation();
               pendingSlotId.current = null;
@@ -279,12 +346,24 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
       </div>
       {spritesOpen && (
         <div className="section-content">
+          <button
+            className="small-btn"
+            style={{ margin: "6px 8px" }}
+            data-testid="btn-import-images"
+            onClick={() => {
+              pendingSlotId.current = null;
+              imageInputRef.current?.click();
+            }}
+          >
+            Import images
+          </button>
           <SpriteList
             state={state}
             dispatch={dispatch}
             imageInputRef={imageInputRef}
             setPendingSlotId={id => { pendingSlotId.current = id; }}
           />
+          <div className="empty-hint">Choose several image files at once, or drop them onto the canvas.</div>
         </div>
       )}
 

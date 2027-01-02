@@ -94,7 +94,7 @@ export type Action =
   | { type: "UPDATE_BONE"; payload: { id: string } & Partial<Bone> }
   | { type: "RENAME_BONE"; payload: { id: string; name: string } }
   | { type: "REPARENT_BONE"; payload: { id: string; parentId: string | null } }
-  | { type: "ADD_SLOT"; payload: { boneId: string | null; name?: string; image?: string | null } }
+  | { type: "ADD_SLOT"; payload: { boneId: string | null; name?: string; image?: string | null; x?: number; y?: number; rotation?: number; scaleX?: number; scaleY?: number } }
   | { type: "DELETE_SLOT"; payload: string }
   | { type: "UPDATE_SLOT"; payload: { id: string } & Partial<SpriteSlot> }
   | { type: "REORDER_SLOTS"; payload: string[] }
@@ -374,11 +374,18 @@ export function reducer(state: ProjectState, action: Action): ProjectState {
       const view = resolveView(state);
       const boneWt = boneWorldAt(state, action.payload.boneId, view.frame, view.anim);
       const upright = action.payload.boneId ? uprightSpriteOnBone(boneWt) : { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 };
+      const placed = {
+        x: action.payload.x ?? upright.x,
+        y: action.payload.y ?? upright.y,
+        rotation: action.payload.rotation ?? upright.rotation,
+        scaleX: action.payload.scaleX ?? upright.scaleX,
+        scaleY: action.payload.scaleY ?? upright.scaleY,
+      };
       const newSlot: SpriteSlot = {
         id, name: action.payload.name?.trim() || `sprite_${state.entity.spriteSlots.length}`,
         boneId: action.payload.boneId,
         image: action.payload.image ?? null,
-        ...upright, alpha: 1,
+        ...placed, alpha: 1,
         pivotX: 0.5, pivotY: 0.5, zIndex: state.entity.spriteSlots.length,
       };
       return { ...state, selectedSlotId: id, selectedBoneId: null, selectedCamera: false, entity: { ...state.entity, spriteSlots: [...state.entity.spriteSlots, newSlot] } };

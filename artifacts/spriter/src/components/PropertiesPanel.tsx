@@ -135,7 +135,7 @@ function SlotProps({ slot, state, dispatch }: { slot: SpriteSlot; state: Project
       <NumInput label="Pivot X" value={displayed.pivotX} onChange={v => upd({ pivotX: Math.max(0, Math.min(1, v)) })} step={0.05} min={0} max={1} />
       <NumInput label="Pivot Y" value={displayed.pivotY} onChange={v => upd({ pivotY: Math.max(0, Math.min(1, v)) })} step={0.05} min={0} max={1} />
       <NumInput label="Z-Index" value={displayed.zIndex} onChange={v => upd({ zIndex: Math.round(v) })} step={1} />
-      <div className="prop-hint">Drag sprites in the hierarchy to reorder by z-index.</div>
+      <div className="prop-hint">Drag a corner on the canvas to resize the image. Drag the sprite onto a bone in the hierarchy to bind it.</div>
     </div>
   );
 }
