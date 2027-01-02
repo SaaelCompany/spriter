@@ -8,6 +8,21 @@ export function radToDeg(radians: number): number {
   return radians * (180 / Math.PI);
 }
 
+export function worldToParentLocal(
+  worldX: number,
+  worldY: number,
+  parent: WorldTransform | null,
+): { x: number; y: number } {
+  if (!parent) return { x: worldX, y: worldY };
+  const dx = worldX - parent.x;
+  const dy = worldY - parent.y;
+  const rad = -degToRad(parent.rotation);
+  return {
+    x: (dx * Math.cos(rad) - dy * Math.sin(rad)) / (parent.scaleX || 1),
+    y: (dx * Math.sin(rad) + dy * Math.cos(rad)) / (parent.scaleY || 1),
+  };
+}
+
 export function computeWorldTransforms(bones: Bone[]): Record<string, WorldTransform> {
   const worldTransforms: Record<string, WorldTransform> = {};
   

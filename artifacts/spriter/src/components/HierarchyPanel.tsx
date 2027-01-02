@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, Plus, Trash2, Image, Bone, GripVertical } fr
 import { ProjectState, SpriteSlot } from "@/spriter/types";
 import { Action } from "@/spriter/reducer";
 import { importImage } from "@/spriter/fileio";
+import { getDisplayedBone } from "@/spriter/boneEdit";
+import { readAudioFile } from "@/spriter/audio";
 
 interface Props {
   state: ProjectState;
@@ -157,11 +159,17 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
   const [spritesOpen, setSpritesOpen] = useState(true);
   const [animsOpen, setAnimsOpen] = useState(true);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
   const pendingSlotId = useRef<string | null>(null);
+  const [audioOpen, setAudioOpen] = useState(true);
+  const [scenesOpen, setScenesOpen] = useState(true);
 
   const rootBones = state.entity.bones.filter(b => b.parentId === null);
 
-  const addBone = () => dispatch({ type: "ADD_BONE", payload: { parentId: state.selectedBoneId || null, x: 0, y: -50 } });
+  const addBone = () => {
+    const parent = state.selectedBoneId ? getDisplayedBone(state, state.selectedBoneId) : undefined;
+    dispatch({ type: "ADD_BONE", payload: { parentId: parent?.id ?? null, x: parent ? parent.length : 0, y: 0 } });
+  };
 
   const deleteSelected = () => {
     if (state.selectedBoneId) dispatch({ type: "DELETE_BONE", payload: state.selectedBoneId });
@@ -200,6 +208,34 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
   return (
     <div className="panel hierarchy-panel" data-testid="hierarchy-panel">
       <input ref={imageInputRef} type="file" accept="image/*" multiple onChange={handleImageImport} style={{ display: "none" }} />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*"
+        style={{ display: "none" }}
+        onChange={async e => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          const audio = await readAudioFile(file);
+          const id = `audio-${Date.now()}`;
+          dispatch({ type: "ADD_AUDIO_ASSET", payload: { id, name: audio.name, dataUrl: audio.dataUrl, duration: audio.duration } });
+          dispatch({
+            type: "ADD_AUDIO_CLIP",
+            payload: {
+              target: state.playMode === "scene" ? "scene" : "animation",
+              clip: {
+                assetId: id,
+                name: audio.name,
+                start: Math.round(state.currentFrame),
+                duration: Math.round(audio.duration * (state.entity.animations.find(a => a.id === state.activeAnimationId)?.fps ?? 12)),
+                volume: 1,
+                offset: 0,
+              },
+            },
+          });
+        }}
+      />
 
       {/* Bones */}
       <div className="panel-section-header" onClick={() => setBonesOpen(!bonesOpen)}>
@@ -249,6 +285,63 @@ export default function HierarchyPanel({ state, dispatch }: Props) {
             imageInputRef={imageInputRef}
             setPendingSlotId={id => { pendingSlotId.current = id; }}
           />
+        </div>
+      )}
+
+      <div className="panel-section-header" onClick={() => setAudioOpen(!audioOpen)}>
+        {audioOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span>Audio</span>
+        <div className="section-actions">
+          <button className="icon-btn" title="Import audio" onClick={e => { e.stopPropagation(); audioInputRef.current?.click(); }} data-testid="btn-import-audio">
+            <Plus size={11} />
+          </button>
+        </div>
+      </div>
+      {audioOpen && (
+        <div className="section-content">
+          {state.audioAssets.map(asset => (
+            <div key={asset.id} className="hierarchy-item" style={{ paddingLeft: 8 }}>
+              <span className="item-label">{asset.name}</span>
+              <span className="item-hint">{asset.duration.toFixed(1)}s</span>
+            </div>
+          ))}
+          {state.audioAssets.length === 0 && <div className="empty-hint">No audio. Import a track.</div>}
+        </div>
+      )}
+
+      <div className="panel-section-header" onClick={() => setScenesOpen(!scenesOpen)}>
+        {scenesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span>Scenes</span>
+        <div className="section-actions">
+          <button className="icon-btn" title="Add Scene" onClick={e => { e.stopPropagation(); dispatch({ type: "ADD_SCENE" }); }} data-testid="btn-add-scene">
+            <Plus size={11} />
+          </button>
+        </div>
+      </div>
+      {scenesOpen && (
+        <div className="section-content">
+          {state.scenes.map(scene => (
+            <div
+              key={scene.id}
+              className={`hierarchy-item${state.playMode === "scene" && scene.id === state.activeSceneId ? " selected" : ""}`}
+              onClick={() => dispatch({ type: "SET_ACTIVE_SCENE", payload: scene.id })}
+              style={{ paddingLeft: 8 }}
+            >
+              <span className="item-label">{scene.name}</span>
+              <span className="item-hint">{scene.clips.length} clips</span>
+            </div>
+          ))}
+          {state.activeSceneId && (
+            <button
+              className="small-btn"
+              style={{ margin: "6px 8px" }}
+              onClick={() => dispatch({ type: "ADD_SCENE_CLIP", payload: { sceneId: state.activeSceneId!, animationId: state.activeAnimationId } })}
+              data-testid="btn-add-scene-clip"
+            >
+              Add current animation
+            </button>
+          )}
+          {state.scenes.length === 0 && <div className="empty-hint">No scenes. Add one to stitch animations.</div>}
         </div>
       )}
 

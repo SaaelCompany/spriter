@@ -38,7 +38,7 @@
   --props-w: 260px;
   --menubar-h: 28px;
   --toolbar-h: 32px;
-  --timeline-h: 236px;
+  --timeline-h: 280px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -603,7 +603,7 @@ body {
   flex-direction: column;
   border-right: 1px solid var(--border-color);
   flex-shrink: 0;
-  overflow: hidden;
+  overflow: auto;
   background: #181820;
 }
 
@@ -717,6 +717,8 @@ body {
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
+
+.modal-box { width: 520px; }
 
 .format-btn {
   display: flex;

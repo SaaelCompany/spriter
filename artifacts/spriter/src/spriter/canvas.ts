@@ -1,51 +1,80 @@
-import { ProjectState, WorldTransform, SpriteSlot, BackgroundSettings, CameraSettings } from "./types";
+import { ProjectState, WorldTransform, SpriteSlot, BackgroundSettings, CameraSettings, MouthShape } from "./types";
 import { degToRad, computeWorldTransforms } from "./transforms";
-import { getInterpolatedBones } from "./interpolation";
+import { getInterpolatedBones, getInterpolatedSprites, getInterpolatedCamera, getMouthAtFrame } from "./interpolation";
+import { getCachedImage } from "./imageCache";
+import { resolveView } from "./resolve";
 
 const DEFAULT_BG: BackgroundSettings = { type: "color", color: "#1a1a2e", color2: "#0a0a1a", gradientAngle: 180, image: null };
 const DEFAULT_CAM: CameraSettings = { x: 0, y: -100, width: 400, height: 300, rotation: 0, visible: true };
 const DEFAULT_ONION = { enabled: false, before: 2, after: 2, step: 2, opacity: 0.4 };
+
+export interface DrawOptions {
+  overlay?: boolean;
+  slots?: SpriteSlot[];
+  bones?: ProjectState["entity"]["bones"];
+  camera?: CameraSettings;
+  cameraFrame?: CameraSettings;
+  frame?: number;
+  mouth?: MouthShape | null;
+}
 
 export function drawScene(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   state: ProjectState,
-  worldTransforms: Record<string, WorldTransform>
+  worldTransforms: Record<string, WorldTransform>,
+  options: DrawOptions = {},
 ) {
+  const overlay = options.overlay !== false;
   ctx.clearRect(0, 0, width, height);
 
   const bg: BackgroundSettings = state.background ?? DEFAULT_BG;
-  const camera: CameraSettings = state.camera ?? DEFAULT_CAM;
+  const view = options.camera || options.slots || options.bones ? null : resolveView(state);
+  const camera: CameraSettings = options.camera ?? view?.camera ?? state.camera ?? DEFAULT_CAM;
+  const slots = options.slots ?? view?.slots ?? state.entity.spriteSlots;
+  const bones = options.bones ?? view?.bones ?? state.entity.bones;
+  const frame = options.frame ?? view?.frame ?? state.currentFrame;
+  const mouth = options.mouth !== undefined ? options.mouth : (view?.mouth ?? getMouthAtFrame(
+    state.entity.animations.find(a => a.id === state.activeAnimationId)?.events,
+    frame,
+  ));
 
   drawBackground(ctx, width, height, bg);
 
   ctx.save();
-  ctx.translate(width / 2 + state.panX, height / 2 + state.panY);
-  ctx.scale(state.zoom, state.zoom);
+  if (options.cameraFrame) {
+    const cam = options.cameraFrame;
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(width / Math.max(1, cam.width), height / Math.max(1, cam.height));
+    ctx.rotate(-degToRad(cam.rotation));
+    ctx.translate(-cam.x, -cam.y);
+  } else {
+    ctx.translate(width / 2 + state.panX, height / 2 + state.panY);
+    ctx.scale(state.zoom, state.zoom);
+  }
 
-  if (state.showGrid) drawGrid(ctx, width, height, state.zoom, state.panX, state.panY);
+  if (overlay && state.showGrid) drawGrid(ctx, width, height, state.zoom, state.panX, state.panY);
 
-  // Origin crosshair
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
-  ctx.lineWidth = 1 / state.zoom;
-  ctx.setLineDash([4 / state.zoom, 4 / state.zoom]);
-  ctx.beginPath();
-  ctx.moveTo(-5000, 0); ctx.lineTo(5000, 0);
-  ctx.moveTo(0, -5000); ctx.lineTo(0, 5000);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  if (overlay) {
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.lineWidth = 1 / state.zoom;
+    ctx.setLineDash([4 / state.zoom, 4 / state.zoom]);
+    ctx.beginPath();
+    ctx.moveTo(-5000, 0); ctx.lineTo(5000, 0);
+    ctx.moveTo(0, -5000); ctx.lineTo(0, 5000);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
-  // ── Onion skinning ──────────────────────────────────────────────────────────
+  const showBones = overlay && (state.showBones ?? true);
   const os = state.onionSkin ?? DEFAULT_ONION;
-  if (os.enabled && !state.isPlaying) {
-    const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+  if (overlay && showBones && os.enabled && !state.isPlaying) {
+    const anim = view?.anim ?? state.entity.animations.find(a => a.id === state.activeAnimationId);
     if (anim && anim.boneTimelines.length > 0) {
       const totalFrames = os.before + os.after;
-
-      // Past frames — blue tint
       for (let i = os.before; i >= 1; i--) {
-        const ghostFrame = state.currentFrame - i * os.step;
+        const ghostFrame = frame - i * os.step;
         if (ghostFrame < 0 && !anim.loop) continue;
         const loopedFrame = anim.loop
           ? ((ghostFrame % anim.length) + anim.length) % anim.length
@@ -53,61 +82,64 @@ export function drawScene(
         const alpha = (os.opacity * (os.before - i + 1)) / (totalFrames || 1);
         const ghostBones = getInterpolatedBones(state.entity.bones, anim, loopedFrame);
         const ghostWts = computeWorldTransforms(ghostBones);
-        drawGhostSkeleton(ctx, state.entity.bones, ghostWts, "#4488ff", alpha, state.zoom);
+        drawGhostSkeleton(ctx, ghostBones, ghostWts, "#4488ff", alpha, state.zoom);
       }
-
-      // Future frames — orange tint
       for (let i = 1; i <= os.after; i++) {
-        const ghostFrame = state.currentFrame + i * os.step;
+        const ghostFrame = frame + i * os.step;
         const maxFrame = anim.length;
         if (ghostFrame > maxFrame && !anim.loop) continue;
         const loopedFrame = anim.loop ? ghostFrame % anim.length : Math.min(maxFrame, ghostFrame);
         const alpha = (os.opacity * (os.after - i + 1)) / (totalFrames || 1);
         const ghostBones = getInterpolatedBones(state.entity.bones, anim, loopedFrame);
         const ghostWts = computeWorldTransforms(ghostBones);
-        drawGhostSkeleton(ctx, state.entity.bones, ghostWts, "#ff8844", alpha, state.zoom);
+        drawGhostSkeleton(ctx, ghostBones, ghostWts, "#ff8844", alpha, state.zoom);
       }
     }
   }
-  // ────────────────────────────────────────────────────────────────────────────
 
-  // Bone connections
-  for (const bone of state.entity.bones) {
-    if (!bone.parentId) continue;
-    const childWt = worldTransforms[bone.id];
-    const parentWt = worldTransforms[bone.parentId];
-    if (!childWt || !parentWt) continue;
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
-    ctx.lineWidth = 1 / state.zoom;
-    ctx.beginPath();
-    ctx.moveTo(parentWt.x, parentWt.y);
-    ctx.lineTo(childWt.x, childWt.y);
-    ctx.stroke();
+  if (showBones) {
+    for (const bone of bones) {
+      if (!bone.parentId) continue;
+      const childWt = worldTransforms[bone.id];
+      const parentWt = worldTransforms[bone.parentId];
+      if (!childWt || !parentWt) continue;
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1 / state.zoom;
+      ctx.beginPath();
+      ctx.moveTo(parentWt.x, parentWt.y);
+      ctx.lineTo(childWt.x, childWt.y);
+      ctx.stroke();
+    }
   }
 
-  // Sprite slots (sorted by zIndex)
-  const sortedSlots = [...state.entity.spriteSlots].sort((a, b) => a.zIndex - b.zIndex);
+  const sortedSlots = [...slots].sort((a, b) => a.zIndex - b.zIndex);
   const identityWt: WorldTransform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, alpha: 1 };
   for (const slot of sortedSlots) {
     const boneWt = slot.boneId ? worldTransforms[slot.boneId] : identityWt;
     if (!boneWt) continue;
-    drawSprite(ctx, slot, boneWt, state.selectedSlotId === slot.id, state.zoom);
+    const drawn = applyMouthImage(state, slot, mouth);
+    drawSprite(ctx, drawn, boneWt, overlay && state.selectedSlotId === slot.id, state.zoom);
   }
 
-  // Bones
-  for (const bone of state.entity.bones) {
-    const wt = worldTransforms[bone.id];
-    if (!wt) continue;
-    drawBone(ctx, wt, bone.color, state.selectedBoneId === bone.id, state.zoom);
+  if (showBones) {
+    for (const bone of bones) {
+      const wt = worldTransforms[bone.id];
+      if (!wt) continue;
+      drawBone(ctx, wt, bone.color, state.selectedBoneId === bone.id, state.zoom);
+    }
   }
 
-  // Camera rect overlay
-  if (camera.visible) drawCameraRect(ctx, camera, state.zoom);
+  if (overlay && camera.visible) drawCameraRect(ctx, camera, state.zoom, state.selectedCamera);
 
   ctx.restore();
 }
 
-/** Draw semi-transparent ghost skeleton for onion skinning */
+export function applyMouthImage(state: ProjectState, slot: SpriteSlot, mouth: MouthShape | null): SpriteSlot {
+  if (!mouth || !state.mouthSlotId || slot.id !== state.mouthSlotId) return slot;
+  const image = state.mouthImages?.[mouth];
+  return image ? { ...slot, image } : slot;
+}
+
 function drawGhostSkeleton(
   ctx: CanvasRenderingContext2D,
   bones: ProjectState["entity"]["bones"],
@@ -123,8 +155,6 @@ function drawGhostSkeleton(
   for (const bone of bones) {
     const wt = wts[bone.id];
     if (!wt) continue;
-
-    // Bone connection line
     if (bone.parentId) {
       const parentWt = wts[bone.parentId];
       if (parentWt) {
@@ -137,15 +167,12 @@ function drawGhostSkeleton(
       }
     }
 
-    // Ghost bone shape (outline only)
     ctx.save();
     ctx.translate(wt.x, wt.y);
     ctx.rotate(degToRad(wt.rotation));
     ctx.scale(wt.scaleX, wt.scaleY);
-
     const length = wt.length || 50;
     const hw = Math.max(5, length * 0.14);
-
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(hw, -hw * 0.4);
@@ -155,13 +182,10 @@ function drawGhostSkeleton(
     ctx.strokeStyle = tint;
     ctx.lineWidth = 1.5 / zoom;
     ctx.stroke();
-
-    // Joint dot
     ctx.beginPath();
     ctx.arc(0, 0, 2.5 / zoom, 0, Math.PI * 2);
     ctx.fillStyle = tint;
     ctx.fill();
-
     ctx.restore();
   }
 
@@ -188,11 +212,9 @@ function drawBackground(ctx: CanvasRenderingContext2D, width: number, height: nu
     ctx.fillStyle = grad; ctx.fillRect(0, 0, width, height); return;
   }
   if (bg.type === "image" && bg.image) {
-    const img = new Image();
-    img.src = bg.image;
-    if (img.complete && img.naturalWidth > 0) { ctx.drawImage(img, 0, 0, width, height); return; }
+    const img = getCachedImage(bg.image);
+    if (img) { ctx.drawImage(img, 0, 0, width, height); return; }
   }
-  // Fallback
   const tileSize = 20;
   for (let y = 0; y < height; y += tileSize)
     for (let x = 0; x < width; x += tileSize) {
@@ -215,13 +237,13 @@ function drawGrid(ctx: CanvasRenderingContext2D, w: number, h: number, zoom: num
   ctx.stroke();
 }
 
-function drawCameraRect(ctx: CanvasRenderingContext2D, cam: CameraSettings, zoom: number) {
+function drawCameraRect(ctx: CanvasRenderingContext2D, cam: CameraSettings, zoom: number, selected: boolean) {
   ctx.save();
   ctx.translate(cam.x, cam.y);
   ctx.rotate(degToRad(cam.rotation));
   const hw = cam.width / 2, hh = cam.height / 2;
-  ctx.strokeStyle = "#4a9eff";
-  ctx.lineWidth = 1.5 / zoom;
+  ctx.strokeStyle = selected ? "#9ad0ff" : "#4a9eff";
+  ctx.lineWidth = (selected ? 2.2 : 1.5) / zoom;
   ctx.setLineDash([6 / zoom, 4 / zoom]);
   ctx.strokeRect(-hw, -hh, cam.width, cam.height);
   ctx.setLineDash([]);
@@ -236,7 +258,7 @@ function drawCameraRect(ctx: CanvasRenderingContext2D, cam: CameraSettings, zoom
   ctx.fillStyle = "rgba(74,158,255,0.9)";
   ctx.font = `bold ${10 / zoom}px monospace`;
   ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-  ctx.fillText(`CAM ${cam.width}×${cam.height}`, -hw + 4 / zoom, -hh - 2 / zoom);
+  ctx.fillText(`CAM ${Math.round(cam.width)}×${Math.round(cam.height)}`, -hw + 4 / zoom, -hh - 2 / zoom);
   ctx.restore();
 }
 
@@ -303,9 +325,8 @@ function drawSprite(ctx: CanvasRenderingContext2D, slot: SpriteSlot, boneWt: Wor
   ctx.globalAlpha = (boneWt.alpha ?? 1) * slot.alpha;
 
   if (slot.image) {
-    const img = new Image();
-    img.src = slot.image;
-    if (img.complete && img.naturalWidth > 0) {
+    const img = getCachedImage(slot.image);
+    if (img) {
       const w = img.naturalWidth, h = img.naturalHeight;
       ctx.drawImage(img, -slot.pivotX * w, -slot.pivotY * h, w, h);
       if (selected) {
@@ -331,4 +352,43 @@ function drawSprite(ctx: CanvasRenderingContext2D, slot: SpriteSlot, boneWt: Wor
   }
 
   ctx.restore();
+}
+
+export function slotWorldSize(slot: SpriteSlot): { w: number; h: number } {
+  if (slot.image) {
+    const img = getCachedImage(slot.image);
+    if (img) return { w: img.naturalWidth, h: img.naturalHeight };
+  }
+  return { w: 60, h: 40 };
+}
+
+export function hitTestSprite(
+  wx: number,
+  wy: number,
+  slot: SpriteSlot,
+  boneWt: WorldTransform,
+): boolean {
+  const { w, h } = slotWorldSize(slot);
+  const dx = wx - boneWt.x;
+  const dy = wy - boneWt.y;
+  const rad = -degToRad(boneWt.rotation + slot.rotation);
+  const sx = boneWt.scaleX * slot.scaleX || 1;
+  const sy = boneWt.scaleY * slot.scaleY || 1;
+  const lx = (dx * Math.cos(rad) - dy * Math.sin(rad)) / sx - slot.x;
+  const ly = (dx * Math.sin(rad) + dy * Math.cos(rad)) / sy - slot.y;
+  const left = -slot.pivotX * w;
+  const top = -slot.pivotY * h;
+  return lx >= left && lx <= left + w && ly >= top && ly <= top + h;
+}
+
+export function spriteWorldOrigin(slot: SpriteSlot, boneWt: WorldTransform): { x: number; y: number } {
+  const rad = degToRad(boneWt.rotation + slot.rotation);
+  const sx = boneWt.scaleX * slot.scaleX;
+  const sy = boneWt.scaleY * slot.scaleY;
+  const ox = slot.x * sx;
+  const oy = slot.y * sy;
+  return {
+    x: boneWt.x + ox * Math.cos(rad) - oy * Math.sin(rad),
+    y: boneWt.y + ox * Math.sin(rad) + oy * Math.cos(rad),
+  };
 }

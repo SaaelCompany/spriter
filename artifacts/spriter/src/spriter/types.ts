@@ -1,5 +1,11 @@
 export type CurveType = "linear" | "instant" | "quadratic" | "cubic";
 
+export type MouthShape = "closed" | "mid" | "open";
+
+export type PlayMode = "animation" | "scene";
+
+export type KeyKind = "bone" | "sprite" | "camera" | "event" | "audio";
+
 export interface Keyframe {
   time: number;
   curveType: CurveType;
@@ -24,12 +30,24 @@ export interface SpriteTransform extends Transform {
   zIndex: number;
 }
 
+export interface CameraTransform {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+}
+
 export interface BoneTimelineKey extends Keyframe {
   transform: BoneTransform;
 }
 
 export interface SpriteTimelineKey extends Keyframe {
   transform: SpriteTransform;
+}
+
+export interface CameraTimelineKey extends Keyframe {
+  transform: CameraTransform;
 }
 
 export interface BoneTimeline {
@@ -42,6 +60,29 @@ export interface SpriteTimeline {
   keys: SpriteTimelineKey[];
 }
 
+export interface AudioAsset {
+  id: string;
+  name: string;
+  dataUrl: string;
+  duration: number;
+}
+
+export interface AudioClip {
+  id: string;
+  assetId: string;
+  name: string;
+  start: number;
+  duration: number;
+  volume: number;
+  offset: number;
+}
+
+export interface AnimEvent {
+  id: string;
+  time: number;
+  mouth: MouthShape;
+}
+
 export interface Animation {
   id: string;
   name: string;
@@ -50,6 +91,25 @@ export interface Animation {
   loop: boolean;
   boneTimelines: BoneTimeline[];
   spriteTimelines: SpriteTimeline[];
+  cameraKeys: CameraTimelineKey[];
+  audioClips: AudioClip[];
+  events: AnimEvent[];
+}
+
+export interface SceneClip {
+  id: string;
+  animationId: string;
+  start: number;
+  duration: number;
+}
+
+export interface Scene {
+  id: string;
+  name: string;
+  fps: number;
+  length: number;
+  clips: SceneClip[];
+  audioClips: AudioClip[];
 }
 
 export interface Bone extends BoneTransform {
@@ -62,7 +122,7 @@ export interface Bone extends BoneTransform {
 export interface SpriteSlot extends SpriteTransform {
   id: string;
   name: string;
-  boneId: string | null;   // null = world-space, not attached to any bone
+  boneId: string | null;
   image: string | null;
 }
 
@@ -82,21 +142,28 @@ export interface BackgroundSettings {
   image: string | null;
 }
 
-export interface CameraSettings {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation: number;
+export interface CameraSettings extends CameraTransform {
   visible: boolean;
 }
 
 export interface OnionSkinSettings {
   enabled: boolean;
-  before: number;   // number of ghost frames to show before current
-  after: number;    // number of ghost frames to show after current
-  step: number;     // frame interval between ghosts (e.g. 2 = every 2nd frame)
-  opacity: number;  // max opacity for nearest ghost (0–1)
+  before: number;
+  after: number;
+  step: number;
+  opacity: number;
+}
+
+export interface MouthImages {
+  closed: string | null;
+  mid: string | null;
+  open: string | null;
+}
+
+export interface SelectedKey {
+  kind: KeyKind;
+  id: string;
+  time: number;
 }
 
 export interface ProjectState {
@@ -106,6 +173,8 @@ export interface ProjectState {
   isPlaying: boolean;
   selectedBoneId: string | null;
   selectedSlotId: string | null;
+  selectedCamera: boolean;
+  selectedKey: SelectedKey | null;
   tool: "select" | "rotate" | "scale" | "add_bone" | "pan" | "ik";
   zoom: number;
   panX: number;
@@ -113,10 +182,17 @@ export interface ProjectState {
   showGrid: boolean;
   snap: boolean;
   autoKey: boolean;
+  showBones: boolean;
   onionSkin: OnionSkinSettings;
   background: BackgroundSettings;
   camera: CameraSettings;
   showExportModal: boolean;
+  playMode: PlayMode;
+  activeSceneId: string | null;
+  scenes: Scene[];
+  audioAssets: AudioAsset[];
+  mouthSlotId: string | null;
+  mouthImages: MouthImages;
 }
 
 export interface WorldTransform {
@@ -127,4 +203,16 @@ export interface WorldTransform {
   scaleY: number;
   alpha: number;
   length?: number;
+}
+
+export interface ResolvedView {
+  anim: Animation | null;
+  frame: number;
+  fps: number;
+  length: number;
+  loop: boolean;
+  camera: CameraSettings;
+  bones: Bone[];
+  slots: SpriteSlot[];
+  mouth: MouthShape | null;
 }

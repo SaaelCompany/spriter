@@ -1,8 +1,7 @@
 import { useRef } from "react";
 import { ProjectState } from "@/spriter/types";
 import { Action } from "@/spriter/reducer";
-import { saveProject, loadProject } from "@/spriter/fileio";
-import { initialProjectState } from "@/spriter/reducer";
+import { saveProject } from "@/spriter/fileio";
 
 interface Props {
   state: ProjectState;
@@ -11,21 +10,14 @@ interface Props {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  onNew: () => void;
+  onOpen: () => void;
+  onCopyKeys: () => void;
+  onPasteKeys: () => void;
 }
 
-export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canRedo }: Props) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canRedo, onNew, onOpen, onCopyKeys, onPasteKeys }: Props) {
   const bgImageInputRef = useRef<HTMLInputElement>(null);
-
-  const handleLoad = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const project = await loadProject(file);
-      dispatch({ type: "LOAD_PROJECT", payload: project });
-    } catch { alert("Failed to load project file."); }
-    e.target.value = "";
-  };
 
   const handleBgImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -47,11 +39,11 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
     {
       label: "File",
       items: [
-        { label: "New Project", shortcut: "Ctrl+N", action: () => dispatch({ type: "LOAD_PROJECT", payload: { ...initialProjectState, entity: { ...initialProjectState.entity, id: `entity-${Date.now()}` } } }) },
-        { label: "Open Project...", shortcut: "Ctrl+O", action: () => fileInputRef.current?.click() },
+        { label: "New Project", shortcut: "Ctrl+N", action: onNew },
+        { label: "Open Project...", shortcut: "Ctrl+O", action: onOpen },
         { label: "Save Project", shortcut: "Ctrl+S", action: () => saveProject(state) },
         { separator: true },
-        { label: "Export PNG / GIF / WebM...", shortcut: "Ctrl+E", action: () => dispatch({ type: "SHOW_EXPORT_MODAL", payload: true }) },
+        { label: "Export PNG / GIF / MP4 / WebM...", shortcut: "Ctrl+E", action: () => dispatch({ type: "SHOW_EXPORT_MODAL", payload: true }) },
       ]
     },
     {
@@ -59,6 +51,8 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
       items: [
         { label: "Undo", shortcut: "Ctrl+Z", action: onUndo },
         { label: "Redo", shortcut: "Ctrl+Y", action: onRedo },
+        { label: "Copy Keys", shortcut: "Ctrl+C", action: onCopyKeys },
+        { label: "Paste Keys", shortcut: "Ctrl+V", action: onPasteKeys },
         { separator: true },
         { label: "Add Bone", shortcut: "B", action: () => dispatch({ type: "SET_TOOL", payload: "add_bone" }) },
         { label: "Delete Selected", shortcut: "Del", action: () => {
@@ -73,6 +67,7 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
         { label: state.showGrid ? "Hide Grid" : "Show Grid", shortcut: "G", action: () => dispatch({ type: "TOGGLE_GRID" }) },
         { label: state.snap ? "Disable Snapping" : "Enable Snapping", shortcut: "X", action: () => dispatch({ type: "TOGGLE_SNAP" }) },
         { label: state.camera.visible ? "Hide Camera Frame" : "Show Camera Frame", shortcut: "C", action: () => dispatch({ type: "TOGGLE_CAMERA_VISIBLE" }) },
+        { label: state.showBones ? "Hide Bones" : "Show Bones", shortcut: "V", action: () => dispatch({ type: "TOGGLE_BONES" }) },
         { separator: true },
         { label: "Reset Zoom", shortcut: "1", action: () => dispatch({ type: "UPDATE_VIEWPORT", payload: { zoom: 1, panX: 0, panY: 0 } }) },
         { label: "Fit Camera in View", shortcut: "F", action: () => {
@@ -100,6 +95,8 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
       items: [
         { label: "New Animation", action: () => dispatch({ type: "ADD_ANIMATION" }) },
         { label: "Delete Animation", action: () => dispatch({ type: "DELETE_ANIMATION", payload: state.activeAnimationId }) },
+        { label: "New Scene", action: () => dispatch({ type: "ADD_SCENE" }) },
+        { label: state.playMode === "scene" ? "Edit Animation" : "Play Scene", action: () => dispatch({ type: "SET_PLAY_MODE", payload: state.playMode === "scene" ? "animation" : "scene" }) },
       ]
     },
     {
@@ -109,8 +106,8 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
           "Tools:\n  S: Select  R: Rotate  T: Scale  B: Add Bone  H: Pan  I: IK\n\n" +
           "Playback:\n  Space: Play/Pause\n\n" +
           "Edit:\n  Del: Delete  Ctrl+Z: Undo  Ctrl+Y: Redo  Ctrl+S: Save\n\n" +
-          "View:\n  F: Fit Camera  1: Reset Zoom  G: Grid  C: Camera  X: Snap\n\n" +
-          "Export:\n  Ctrl+E: Export Dialog (PNG / GIF / WebM)"
+          "View:\n  F: Fit Camera  1: Reset Zoom  G: Grid  C: Camera  X: Snap  V: Bones\n\n" +
+          "Export:\n  Ctrl+E: Export Dialog (PNG / GIF / MP4 / WebM / PNG sequence)"
         )},
       ]
     },
@@ -143,7 +140,6 @@ export default function MenuBar({ state, dispatch, onUndo, onRedo, canUndo, canR
           </div>
         </div>
       ))}
-      <input ref={fileInputRef} type="file" accept=".json" onChange={handleLoad} style={{ display: "none" }} />
       <input ref={bgImageInputRef} type="file" accept="image/*" onChange={handleBgImage} style={{ display: "none" }} />
     </div>
   );

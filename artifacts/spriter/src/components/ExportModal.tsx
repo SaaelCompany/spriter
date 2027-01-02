@@ -1,24 +1,26 @@
 import { useState, useCallback, useEffect } from "react";
 import { X, Download, Film, Image, Clapperboard } from "lucide-react";
 import { ProjectState } from "@/spriter/types";
-import { exportPNG, exportGIF, exportWebM, ExportOptions } from "@/spriter/export";
+import { exportPNG, exportGIF, exportWebM, exportMP4, exportPNGSequence, ExportOptions } from "@/spriter/export";
+import { resolveView } from "@/spriter/resolve";
 
 interface Props {
   state: ProjectState;
   onClose: () => void;
 }
 
-type Format = "png" | "gif" | "webm";
+type Format = "png" | "gif" | "webm" | "mp4" | "pngseq";
 
 export default function ExportModal({ state, onClose }: Props) {
-  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+  const view = resolveView(state);
+  const anim = view.anim;
 
   const [format, setFormat] = useState<Format>("gif");
   const [width, setWidth] = useState(state.camera.width);
   const [height, setHeight] = useState(state.camera.height);
   const [startFrame, setStartFrame] = useState(0);
-  const [endFrame, setEndFrame] = useState(anim?.length ?? 48);
-  const [fps, setFps] = useState(anim?.fps ?? 12);
+  const [endFrame, setEndFrame] = useState(view.length);
+  const [fps, setFps] = useState(view.fps);
   const [transparent, setTransparent] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [progressLabel, setProgressLabel] = useState("");
@@ -63,6 +65,10 @@ export default function ExportModal({ state, onClose }: Props) {
         await exportPNG(state, opts);
       } else if (format === "gif") {
         await exportGIF(state, opts);
+      } else if (format === "mp4") {
+        await exportMP4(state, opts);
+      } else if (format === "pngseq") {
+        await exportPNGSequence(state, opts);
       } else {
         await exportWebM(state, opts);
       }
@@ -94,8 +100,10 @@ export default function ExportModal({ state, onClose }: Props) {
             <div className="format-grid">
               {([
                 { id: "png",  label: "PNG",  desc: "Single frame image", icon: <Image size={16} /> },
-                { id: "gif",  label: "GIF",  desc: "Animated (all frames)", icon: <Film size={16} /> },
-                { id: "webm", label: "WebM", desc: "Video (MP4-compatible)", icon: <Download size={16} /> },
+                { id: "gif",  label: "GIF",  desc: "Animated frames", icon: <Film size={16} /> },
+                { id: "mp4", label: "MP4", desc: "H.264 video with audio", icon: <Download size={16} /> },
+                { id: "webm", label: "WebM", desc: "Browser video", icon: <Download size={16} /> },
+                { id: "pngseq", label: "PNG Seq", desc: "ZIP of frames", icon: <Image size={16} /> },
               ] as { id: Format; label: string; desc: string; icon: React.ReactNode }[]).map(f => (
                 <button
                   key={f.id}
@@ -149,7 +157,7 @@ export default function ExportModal({ state, onClose }: Props) {
           )}
 
           {/* Background */}
-          {format !== "webm" && (
+          {format !== "webm" && format !== "mp4" && (
             <div className="modal-section">
               <div className="modal-section-title">Background</div>
               <label className="modal-checkbox-row">
