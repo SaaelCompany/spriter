@@ -1,527 +1,321 @@
+import { useRef, useEffect, useCallback, useState } from "react";
 import {
-  Diamond,
-  Mic,
-  Pause,
-  Play,
-  SkipBack,
-  Speech,
-  Flag,
+  SkipBack, SkipForward, ChevronLeft, ChevronRight, Play, Pause, Plus, Trash2, RefreshCw
 } from "lucide-react";
-import { useMemo, useRef } from "react";
-import {
-  clipPlayDurationMs,
-  collectScheduledAudio,
-} from "../engine/audio";
-import {
-  buildClipWindows,
-  compositionDuration,
-  getActiveComposition,
-} from "../engine/composition";
-import { MOUTH_SHAPES } from "../engine/lipsync";
-import { uid } from "../engine/math";
-import { useActiveAnimation, usePlaybackPose, useStore } from "../store";
-import type { MouthShape } from "../types";
+import { ProjectState, BoneTimelineKey } from "@/spriter/types";
+import { Action } from "@/spriter/reducer";
+import { getInterpolatedBones } from "@/spriter/interpolation";
 
-export function Timeline() {
-  const { state, dispatch } = useStore();
-  const anim = useActiveAnimation();
-  const pose = usePlaybackPose();
-  const trackRef = useRef<HTMLDivElement>(null);
-  const isComp = state.playMode === "composition";
-  const comp = getActiveComposition(state.project);
-  const duration = isComp
-    ? compositionDuration(state.project, comp)
-    : anim.duration;
-  const windows = useMemo(
-    () => (isComp ? buildClipWindows(state.project, comp) : []),
-    [isComp, state.project, comp],
-  );
+interface Props {
+  state: ProjectState;
+  dispatch: React.Dispatch<Action>;
+  onAddKeyframe: (boneId: string) => void;
+}
 
-  const audioRows = useMemo(() => {
-    return collectScheduledAudio(state.project, state.playMode, anim).map(
-      (item) => ({
-        ...item,
-        widthMs: clipPlayDurationMs(item.clip, item.asset),
-      }),
-    );
-  }, [state.project, state.playMode, anim]);
+const TRACK_HEIGHT = 22;
+const LABEL_W = 160;
+const FRAME_W = 10; // px per frame at zoom 1
 
-  const eventMarks = useMemo(() => {
-    if (isComp) {
-      const marks: {
-        id: string;
-        time: number;
-        kind: string;
-        name: string;
-        mouthShape?: MouthShape;
-      }[] = [];
-      for (const w of windows) {
-        for (const e of w.animation.events ?? []) {
-          marks.push({
-            id: `${w.clipId}-${e.id}`,
-            time: w.start + e.time,
-            kind: e.kind,
-            name: e.name,
-            mouthShape: e.mouthShape,
-          });
-        }
+export default function Timeline({ state, dispatch, onAddKeyframe }: Props) {
+  const rulerRef = useRef<HTMLCanvasElement>(null);
+  const tracksRef = useRef<HTMLCanvasElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const draggingPlayhead = useRef(false);
+  const [trackAreaWidth, setTrackAreaWidth] = useState(400);
+
+  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+  const contentWidth = Math.max(((anim?.length ?? 0) + 10) * FRAME_W, 400);
+  const totalWidth = Math.max(contentWidth, trackAreaWidth);
+  const tracks = state.entity.bones.map(b => ({
+    id: b.id,
+    label: b.name,
+    color: b.color,
+    keys: anim?.boneTimelines.find(t => t.boneId === b.id)?.keys || []
+  }));
+
+  const canvasH = Math.max(tracks.length * TRACK_HEIGHT, 80);
+
+  const drawRuler = useCallback(() => {
+    const canvas = rulerRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width;
+    ctx.clearRect(0, 0, w, 20);
+    ctx.fillStyle = "#1a1a24";
+    ctx.fillRect(0, 0, w, 20);
+    ctx.fillStyle = "#555568";
+    ctx.font = "9px monospace";
+    ctx.textAlign = "center";
+    const maxFrame = Math.max((anim?.length ?? 0) + 10, Math.ceil(w / FRAME_W));
+    for (let f = 0; f <= maxFrame; f++) {
+      const x = f * FRAME_W;
+      if (x > w) break;
+      if (f % 5 === 0) {
+        ctx.fillStyle = "#777788";
+        ctx.fillRect(x, 14, 1, 6);
+        ctx.fillStyle = "#aaaacc";
+        ctx.fillText(String(f), x, 10);
+      } else {
+        ctx.fillStyle = "#333344";
+        ctx.fillRect(x, 17, 1, 3);
       }
-      return marks;
     }
-    return (anim.events ?? []).map((e) => ({
-      id: e.id,
-      time: e.time,
-      kind: e.kind,
-      name: e.name,
-      mouthShape: e.mouthShape,
-    }));
-  }, [anim.events, isComp, windows]);
+    // playhead
+    const px = state.currentFrame * FRAME_W;
+    ctx.fillStyle = "#ff4444";
+    ctx.fillRect(px - 1, 0, 2, 20);
+    ctx.beginPath();
+    ctx.moveTo(px - 5, 0);
+    ctx.lineTo(px + 5, 0);
+    ctx.lineTo(px, 8);
+    ctx.closePath();
+    ctx.fillStyle = "#ff4444";
+    ctx.fill();
+  }, [anim?.length, state.currentFrame, totalWidth]);
 
-  const tracks = useMemo(() => {
-    if (isComp) return [];
-    const rows: {
-      id: string;
-      name: string;
-      times: number[];
-      kind: "bone" | "sprite" | "camera";
-    }[] = [];
-    rows.push({
-      id: "__camera__",
-      name: "Камера",
-      times: (anim.cameraTrack ?? []).map((k) => k.time),
-      kind: "camera",
+  const drawTracks = useCallback(() => {
+    const canvas = tracksRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    tracks.forEach((track, i) => {
+      const y = i * TRACK_HEIGHT;
+      ctx.fillStyle = i % 2 === 0 ? "#1a1a24" : "#1e1e2a";
+      ctx.fillRect(0, y, w, TRACK_HEIGHT);
+      ctx.strokeStyle = "#2a2a38";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0, y, w, TRACK_HEIGHT);
+
+      // Keyframes
+      track.keys.forEach(k => {
+        const kx = k.time * FRAME_W;
+        const ky = y + TRACK_HEIGHT / 2;
+        const size = 5;
+        const selected = false;
+        ctx.beginPath();
+        ctx.moveTo(kx, ky - size);
+        ctx.lineTo(kx + size, ky);
+        ctx.lineTo(kx, ky + size);
+        ctx.lineTo(kx - size, ky);
+        ctx.closePath();
+        ctx.fillStyle = "#e8902a";
+        ctx.fill();
+        ctx.strokeStyle = "#fff8e0";
+        ctx.lineWidth = 0.5;
+        ctx.stroke();
+      });
     });
-    for (const bone of state.project.bones) {
-      const keys = anim.boneTracks[bone.id] ?? [];
-      if (
-        keys.length ||
-        (state.selection?.kind === "bone" && state.selection.id === bone.id)
-      ) {
-        rows.push({
-          id: bone.id,
-          name: bone.name,
-          times: keys.map((k) => k.time),
-          kind: "bone",
-        });
-      }
-    }
-    const withKeys = rows.filter((r) => r.times.length || r.kind === "camera");
-    const selected = rows.filter(
-      (r) =>
-        (state.selection?.kind === "camera" && r.kind === "camera") ||
-        (state.selection &&
-          state.selection.kind !== "camera" &&
-          r.id === state.selection.id),
-    );
-    return [
-      ...selected,
-      ...withKeys.filter(
-        (r) =>
-          !(
-            (state.selection?.kind === "camera" && r.kind === "camera") ||
-            (state.selection &&
-              state.selection.kind !== "camera" &&
-              r.id === state.selection.id)
-          ),
-      ),
-    ].slice(0, 8);
-  }, [anim, isComp, state.project.bones, state.selection]);
 
-  const scrub = (clientX: number) => {
-    const el = trackRef.current;
+    // Playhead line
+    const px = state.currentFrame * FRAME_W;
+    ctx.strokeStyle = "#ff4444";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+  }, [tracks, state.currentFrame, totalWidth]);
+
+  useEffect(() => { drawRuler(); }, [drawRuler]);
+  useEffect(() => { drawTracks(); }, [drawTracks]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const t = ((clientX - rect.left) / rect.width) * duration;
-    dispatch({
-      type: "SET_TIME",
-      time: Math.max(0, Math.min(duration, t)),
-    });
+    const update = () => setTrackAreaWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  if (!anim) return <div className="timeline-empty">No animation</div>;
+
+  const getFrameFromX = (clientX: number, canvasEl: HTMLElement) => {
+    const rect = canvasEl.getBoundingClientRect();
+    const x = clientX - rect.left + (scrollRef.current?.scrollLeft || 0);
+    return Math.max(0, Math.min(anim.length, Math.round(x / FRAME_W)));
   };
 
-  const addLipsync = (shape: MouthShape) => {
-    if (isComp) return;
-    const label = MOUTH_SHAPES.find((s) => s.id === shape)?.label ?? shape;
-    dispatch({
-      type: "ADD_EVENT",
-      event: {
-        id: uid("evt"),
-        time: Math.round(state.time),
-        kind: "lipsync",
-        name: label,
-        mouthShape: shape,
-      },
-    });
+  const handleRulerMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    draggingPlayhead.current = true;
+    const f = getFrameFromX(e.clientX, e.currentTarget);
+    dispatch({ type: "SET_FRAME", payload: f });
   };
 
-  const addMarker = () => {
-    if (isComp) return;
-    dispatch({
-      type: "ADD_EVENT",
-      event: {
-        id: uid("evt"),
-        time: Math.round(state.time),
-        kind: "marker",
-        name: "Маркер",
-      },
-    });
+  const handleTrackMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left + (scrollRef.current?.scrollLeft || 0);
+    const y = e.clientY - rect.top;
+    const frame = Math.max(0, Math.round(x / FRAME_W));
+    const trackIdx = Math.floor(y / TRACK_HEIGHT);
+    const track = tracks[trackIdx];
+    if (!track) return;
+
+    // Check if click is near an existing keyframe
+    const nearKey = track.keys.find(k => Math.abs(k.time - frame) <= 1);
+    if (e.button === 2 && nearKey) {
+      // Right click: delete keyframe
+      dispatch({ type: "DELETE_KEYFRAME", payload: { boneId: track.id, time: nearKey.time } });
+      return;
+    }
+
+    // Select the bone
+    dispatch({ type: "SELECT_BONE", payload: track.id });
+    // Scrub playhead
+    dispatch({ type: "SET_FRAME", payload: frame });
   };
 
-  const placeAssetOnTimeline = (assetId: string) => {
-    const asset = state.project.audioAssets.find((a) => a.id === assetId);
-    if (!asset) return;
-    dispatch({
-      type: "ADD_AUDIO_CLIP",
-      target: isComp ? "composition" : "animation",
-      clip: {
-        id: uid("aclip"),
-        assetId: asset.id,
-        name: asset.name,
-        startTime: Math.round(state.time),
-        trimIn: 0,
-        trimOut: null,
-        volume: 1,
-        muted: false,
-      },
-    });
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (draggingPlayhead.current) {
+      const el = rulerRef.current;
+      if (!el) return;
+      const f = getFrameFromX(e.clientX, el);
+      dispatch({ type: "SET_FRAME", payload: f });
+    }
+  };
+
+  const handleMouseUp = () => { draggingPlayhead.current = false; };
+
+  const keyTimesForNavigation = () => {
+    const selected = anim.boneTimelines.find(t => t.boneId === state.selectedBoneId);
+    const source = selected && selected.keys.length > 0 ? [selected] : anim.boneTimelines;
+    return [...new Set(source.flatMap(t => t.keys.map(k => k.time)))].sort((a, b) => a - b);
+  };
+
+  const prevKeyframe = () => {
+    const times = keyTimesForNavigation();
+    const prev = [...times].reverse().find(time => time < state.currentFrame - 0.001);
+    if (prev !== undefined) dispatch({ type: "SET_FRAME", payload: prev });
+  };
+
+  const nextKeyframe = () => {
+    const times = keyTimesForNavigation();
+    const next = times.find(time => time > state.currentFrame + 0.001);
+    if (next !== undefined) dispatch({ type: "SET_FRAME", payload: next });
   };
 
   return (
-    <div className="timeline">
-      <div className="timeline-transport">
-        <button
-          className={`chip ${!isComp ? "active" : ""}`}
-          onClick={() =>
-            dispatch({ type: "SET_PLAY_MODE", playMode: "animation" })
-          }
+    <div className="timeline-panel" data-testid="timeline-panel" onMouseMove={handleMouseMove} onMouseUp={handleMouseUp}>
+      {/* Controls */}
+      <div className="timeline-controls">
+        <select
+          className="anim-select"
+          value={state.activeAnimationId}
+          onChange={e => dispatch({ type: "SET_ACTIVE_ANIMATION", payload: e.target.value })}
+          data-testid="anim-selector"
         >
-          Клип
+          {state.entity.animations.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+        <button className="tl-btn" onClick={() => dispatch({ type: "ADD_ANIMATION" })} title="New Animation" data-testid="btn-new-anim"><Plus size={12} /></button>
+
+        <div className="tl-sep" />
+
+        <button className="tl-btn" onClick={() => dispatch({ type: "SET_FRAME", payload: 0 })} title="First Frame" data-testid="btn-first-frame"><SkipBack size={12} /></button>
+        <button className="tl-btn" onClick={prevKeyframe} title="Prev Keyframe"><ChevronLeft size={12} /></button>
+        <button className="tl-btn play-btn" onClick={() => dispatch({ type: "SET_PLAYING", payload: !state.isPlaying })} title={state.isPlaying ? "Pause" : "Play"} data-testid="btn-play">
+          {state.isPlaying ? <Pause size={14} /> : <Play size={14} />}
         </button>
-        <button
-          className={`chip ${isComp ? "active" : ""}`}
-          onClick={() =>
-            dispatch({ type: "SET_PLAY_MODE", playMode: "composition" })
-          }
-        >
-          Мультик
-        </button>
-        <button
-          className="icon-btn"
-          title="В начало"
-          onClick={() => dispatch({ type: "SET_TIME", time: 0 })}
-        >
-          <SkipBack size={16} />
-        </button>
-        <button
-          className="icon-btn primary"
-          title="Проигрывание"
-          onClick={() =>
-            dispatch({ type: "SET_PLAYING", playing: !state.playing })
-          }
-        >
-          {state.playing ? <Pause size={16} /> : <Play size={16} />}
-        </button>
-        <button
-          className="icon-btn"
-          title="Ключ на кости"
-          disabled={
-            isComp ||
-            state.selection?.kind !== "bone" ||
-            state.mode !== "animate"
-          }
-          onClick={() => dispatch({ type: "INSERT_BONE_KEY" })}
-        >
-          <Diamond size={16} />
-        </button>
-        <button
-          className="chip mini"
-          title="Ключ камеры"
-          disabled={isComp}
-          onClick={() => dispatch({ type: "INSERT_CAMERA_KEY" })}
-        >
-          Cam key
-        </button>
-        <button
-          className={`chip mini ${state.selection?.kind === "camera" ? "active" : ""}`}
-          onClick={() =>
-            dispatch({ type: "SELECT", selection: { kind: "camera" } })
-          }
-        >
-          Камера
-        </button>
-        {!isComp && (
-          <label className="chk">
-            <input
-              type="checkbox"
-              checked={state.autoKey}
-              onChange={() => dispatch({ type: "TOGGLE", key: "autoKey" })}
-            />
-            Auto-Key
-          </label>
-        )}
-        <div className="time-readout">
-          <span>{(state.time / 1000).toFixed(2)}s</span>
-          <span className="muted">/ {(duration / 1000).toFixed(2)}s</span>
-          {pose.clipLabel && isComp && (
-            <span className="muted"> · {pose.clipLabel}</span>
-          )}
-        </div>
-        {!isComp && (
-          <label className="field-inline">
-            Длит.
-            <input
-              type="number"
-              min={100}
-              step={100}
-              value={anim.duration}
-              onChange={(e) =>
-                dispatch({
-                  type: "SET_DURATION",
-                  duration: Number(e.target.value),
-                })
-              }
-            />
-            мс
-          </label>
-        )}
-        <div className="tl-audio-tools">
-          <span className="muted tiny">Аудио</span>
-          {state.project.audioAssets.length === 0 ? (
-            <span className="muted tiny">импорт ↑</span>
-          ) : (
-            <select
-              className="tl-select"
-              defaultValue=""
-              onChange={(e) => {
-                if (e.target.value) placeAssetOnTimeline(e.target.value);
-                e.target.value = "";
-              }}
-              title="Поставить клип на playhead"
+        <button className="tl-btn" onClick={nextKeyframe} title="Next Keyframe"><ChevronRight size={12} /></button>
+        <button className="tl-btn" onClick={() => dispatch({ type: "SET_FRAME", payload: anim.length })} title="Last Frame" data-testid="btn-last-frame"><SkipForward size={12} /></button>
+
+        <div className="tl-sep" />
+
+        <span className="tl-label">Frame</span>
+        <input
+          type="number"
+          className="frame-input"
+          value={Math.round(state.currentFrame * 100) / 100}
+          min={0}
+          max={anim.length}
+          onChange={e => dispatch({ type: "SET_FRAME", payload: parseInt(e.target.value) || 0 })}
+          data-testid="frame-input"
+        />
+        <span className="tl-label">/ {anim.length}</span>
+
+        <div className="tl-sep" />
+
+        <span className="tl-label">FPS</span>
+        <input
+          type="number"
+          className="frame-input"
+          value={anim.fps}
+          min={1}
+          max={120}
+          onChange={e => dispatch({ type: "UPDATE_ANIMATION", payload: { id: anim.id, fps: parseInt(e.target.value) || 12 } })}
+          data-testid="fps-input"
+        />
+
+        <div className="tl-sep" />
+
+        <label className="tl-label" style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+          <RefreshCw size={10} />
+          <input
+            type="checkbox"
+            checked={anim.loop}
+            onChange={e => dispatch({ type: "UPDATE_ANIMATION", payload: { id: anim.id, loop: e.target.checked } })}
+            data-testid="loop-toggle"
+            style={{ width: 12, height: 12 }}
+          />
+          Loop
+        </label>
+
+        {state.selectedBoneId && (
+          <>
+            <div className="tl-sep" />
+            <button
+              className="tl-btn key-btn"
+              onClick={() => onAddKeyframe(state.selectedBoneId!)}
+              title="Add Keyframe for selected bone"
+              data-testid="btn-add-keyframe"
             >
-              <option value="" disabled>
-                + клип…
-              </option>
-              {state.project.audioAssets.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {!isComp && (
-            <>
-              <button
-                className="chip mini"
-                title="Lipsync на playhead"
-                onClick={() => addLipsync("A")}
-              >
-                <Speech size={12} /> Губы
-              </button>
-              <select
-                className="tl-select"
-                defaultValue=""
-                onChange={(e) => {
-                  if (e.target.value) addLipsync(e.target.value as MouthShape);
-                  e.target.value = "";
-                }}
-                title="Форма рта"
-              >
-                <option value="" disabled>
-                  визема…
-                </option>
-                {MOUTH_SHAPES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="chip mini"
-                title="Маркер события"
-                onClick={addMarker}
-              >
-                <Flag size={12} /> Маркер
-              </button>
-            </>
-          )}
-        </div>
+              <Plus size={12} /> Key
+            </button>
+          </>
+        )}
       </div>
 
+      {/* Track area */}
       <div className="timeline-body">
-        <div className="timeline-labels">
-          <div className="tl-label tl-label-ruler" aria-hidden />
-          <div className="tl-label tl-label-fixed">
-            <Mic size={12} /> Аудио
-          </div>
-          <div className="tl-label tl-label-fixed">События</div>
-          {isComp ? (
-            windows.map((w) => (
-              <div key={w.clipId} className="tl-label">
-                {w.index + 1}. {w.animation.name}
-              </div>
-            ))
-          ) : (
-            <>
-              {tracks.map((t) => (
-                <div
-                  key={t.id}
-                  className={`tl-label ${
-                    (t.kind === "camera" &&
-                      state.selection?.kind === "camera") ||
-                    (state.selection &&
-                      state.selection.kind !== "camera" &&
-                      state.selection.id === t.id)
-                      ? "active"
-                      : ""
-                  }`}
-                  onClick={() =>
-                    dispatch({
-                      type: "SELECT",
-                      selection:
-                        t.kind === "camera"
-                          ? { kind: "camera" }
-                          : { kind: t.kind, id: t.id },
-                    })
-                  }
-                >
-                  {t.name}
-                </div>
-              ))}
-              {!tracks.length && (
-                <div className="tl-label muted">Нет ключей — подвигайте кость</div>
-              )}
-            </>
-          )}
+        {/* Labels column */}
+        <div className="tl-labels" style={{ width: LABEL_W }}>
+          <div style={{ height: 20, background: "#16161d", borderBottom: "1px solid #2a2a38" }} />
+          {tracks.map((track, i) => (
+            <div
+              key={track.id}
+              className={`tl-track-label${state.selectedBoneId === track.id ? " selected" : ""}`}
+              style={{ height: TRACK_HEIGHT }}
+              onClick={() => dispatch({ type: "SELECT_BONE", payload: track.id })}
+            >
+              <span className="bone-dot" style={{ background: track.color }} />
+              <span className="tl-track-name">{track.label}</span>
+            </div>
+          ))}
         </div>
-        <div
-          className="timeline-tracks"
-          ref={trackRef}
-          onPointerDown={(e) => {
-            scrub(e.clientX);
-            const move = (ev: PointerEvent) => scrub(ev.clientX);
-            const up = () => {
-              window.removeEventListener("pointermove", move);
-              window.removeEventListener("pointerup", up);
-            };
-            window.addEventListener("pointermove", move);
-            window.addEventListener("pointerup", up);
-          }}
-        >
-          <div className="tl-ruler">
-            {Array.from({ length: 9 }, (_, i) => {
-              const t = (duration * i) / 8;
-              return (
-                <span key={i} style={{ left: `${(i / 8) * 100}%` }}>
-                  {(t / 1000).toFixed(1)}
-                </span>
-              );
-            })}
-          </div>
-          <div className="tl-row tl-row-audio">
-            {audioRows.map((row) => (
-              <div
-                key={row.clip.id + String(row.absStart)}
-                className={`tl-audio-clip ${row.clip.muted ? "muted-clip" : ""}`}
-                style={{
-                  left: `${(row.absStart / duration) * 100}%`,
-                  width: `${Math.max(0.8, (row.widthMs / duration) * 100)}%`,
-                }}
-                title={`${row.clip.name} · ${(row.widthMs / 1000).toFixed(2)}s`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  dispatch({ type: "SET_TIME", time: row.absStart });
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (isComp) {
-                    const onComp = (comp.audioClips ?? []).some(
-                      (c) => c.id === row.clip.id,
-                    );
-                    if (onComp) {
-                      dispatch({
-                        type: "DELETE_AUDIO_CLIP",
-                        id: row.clip.id,
-                        target: "composition",
-                      });
-                    }
-                    return;
-                  }
-                  dispatch({
-                    type: "DELETE_AUDIO_CLIP",
-                    id: row.clip.id,
-                    target: "animation",
-                  });
-                }}
-              >
-                <span>{row.clip.name}</span>
-              </div>
-            ))}
-            {!audioRows.length && (
-              <span className="tl-empty muted">Нет аудиодорожек</span>
-            )}
-          </div>
-          <div className="tl-row tl-row-events">
-            {eventMarks.map((ev) => (
-              <button
-                key={ev.id}
-                className={`tl-event tl-event-${ev.kind}`}
-                style={{ left: `${(ev.time / duration) * 100}%` }}
-                title={`${ev.name}${ev.mouthShape ? ` (${ev.mouthShape})` : ""} @ ${(ev.time / 1000).toFixed(2)}s`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  dispatch({ type: "SET_TIME", time: ev.time });
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (isComp) return;
-                  dispatch({ type: "DELETE_EVENT", id: ev.id });
-                }}
-              />
-            ))}
-            {!eventMarks.length && (
-              <span className="tl-empty muted">Нет событий / lipsync</span>
-            )}
-          </div>
-          {isComp
-            ? windows.map((w) => (
-                <div key={w.clipId} className="tl-row">
-                  <div
-                    className="tl-clip-block"
-                    style={{
-                      left: `${(w.start / duration) * 100}%`,
-                      width: `${((w.end - w.start) / duration) * 100}%`,
-                    }}
-                    title={w.animation.name}
-                  />
-                </div>
-              ))
-            : tracks.map((t) => (
-                <div key={t.id} className="tl-row">
-                  {t.times.map((time) => (
-                    <button
-                      key={`${t.id}-${time}`}
-                      className="tl-key"
-                      style={{ left: `${(time / duration) * 100}%` }}
-                      title={`${(time / 1000).toFixed(2)}s`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        dispatch({ type: "SET_TIME", time });
-                        dispatch({
-                          type: "SELECT",
-                          selection:
-                            t.kind === "camera"
-                              ? { kind: "camera" }
-                              : { kind: t.kind, id: t.id },
-                        });
-                      }}
-                    />
-                  ))}
-                </div>
-              ))}
-          <div
-            className="tl-playhead"
-            style={{ left: `${(state.time / Math.max(1, duration)) * 100}%` }}
+
+        {/* Scrollable tracks */}
+        <div className="tl-tracks-scroll" ref={scrollRef}>
+          <canvas
+            ref={rulerRef}
+            width={totalWidth}
+            height={20}
+            className="tl-ruler"
+            onMouseDown={handleRulerMouseDown}
+            style={{ display: "block", cursor: "col-resize" }}
+          />
+          <canvas
+            ref={tracksRef}
+            width={totalWidth}
+            height={Math.max(canvasH, 80)}
+            className="tl-tracks"
+            onMouseDown={handleTrackMouseDown}
+            onContextMenu={e => e.preventDefault()}
+            style={{ display: "block", cursor: "crosshair" }}
           />
         </div>
       </div>

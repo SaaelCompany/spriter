@@ -1,286 +1,97 @@
-import {
-  Bone,
-  Download,
-  FolderOpen,
-  Grid3x3,
-  Hand,
-  ImagePlus,
-  Image as ImageIcon,
-  Mic,
-  MousePointer2,
-  Redo2,
-  RotateCcw,
-  Scaling,
-  SquareDashedMousePointer,
-  Undo2,
-  Wand2,
-  Camera,
-  Eye,
-  Layers,
-} from "lucide-react";
-import { useRef } from "react";
-import { readAudioFile } from "../engine/audio";
-import { imageSize, readFileAsDataUrl, readImageFiles } from "../engine/files";
-import { createEmptyProject } from "../engine/sample";
-import { useStore } from "../store";
-import type { Tool } from "../types";
+import { MousePointer2, RotateCcw, Maximize2, Bone, Hand, Undo2, Redo2, Grid3X3, Magnet, Workflow, Camera, Download, Dot, Layers } from "lucide-react";
+import { ProjectState } from "@/spriter/types";
+import { Action } from "@/spriter/reducer";
 
-export function Toolbar() {
-  const { state, dispatch, downloadProject, loadProjectFile } = useStore();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const imageRef = useRef<HTMLInputElement>(null);
-  const bgRef = useRef<HTMLInputElement>(null);
-  const audioRef = useRef<HTMLInputElement>(null);
-
-  const setTool = (tool: Tool) => dispatch({ type: "SET_TOOL", tool });
-
-  return (
-    <header className="toolbar">
-      <div className="brand">
-        <span className="brand-mark">BoneToon</span>
-        <input
-          className="project-name"
-          value={state.project.name}
-          onChange={(e) =>
-            dispatch({ type: "RENAME_PROJECT", name: e.target.value })
-          }
-        />
-      </div>
-
-      <div className="tool-group">
-        <ToolBtn
-          active={state.tool === "select"}
-          onClick={() => setTool("select")}
-          tip="Выделение — клик по кости/спрайту (S)"
-        >
-          <MousePointer2 size={16} />
-        </ToolBtn>
-        <ToolBtn
-          active={state.tool === "marquee"}
-          onClick={() => setTool("marquee")}
-          tip="Рамка выделения — тяните прямоугольник (M)"
-        >
-          <SquareDashedMousePointer size={16} />
-        </ToolBtn>
-        <ToolBtn active={state.tool === "rotate"} onClick={() => setTool("rotate")} tip="Поворот (R)">
-          <RotateCcw size={16} />
-        </ToolBtn>
-        <ToolBtn active={state.tool === "scale"} onClick={() => setTool("scale")} tip="Масштаб (T)">
-          <Scaling size={16} />
-        </ToolBtn>
-        <ToolBtn active={state.tool === "addBone"} onClick={() => setTool("addBone")} tip="Кость (B)">
-          <Bone size={16} />
-        </ToolBtn>
-        <ToolBtn active={state.tool === "ik"} onClick={() => setTool("ik")} tip="IK (I)">
-          <Wand2 size={16} />
-        </ToolBtn>
-        <ToolBtn active={state.tool === "pan"} onClick={() => setTool("pan")} tip="Панорама (H)">
-          <Hand size={16} />
-        </ToolBtn>
-      </div>
-
-      <div className="tool-group">
-        <button
-          className={`chip ${state.mode === "setup" ? "active" : ""}`}
-          onClick={() => dispatch({ type: "SET_MODE", mode: "setup" })}
-        >
-          Скелет
-        </button>
-        <button
-          className={`chip ${state.mode === "animate" ? "active" : ""}`}
-          onClick={() => dispatch({ type: "SET_MODE", mode: "animate" })}
-        >
-          Анимация
-        </button>
-      </div>
-
-      <div className="tool-group">
-        <ToolBtn
-          active={state.showGrid}
-          onClick={() => dispatch({ type: "TOGGLE", key: "showGrid" })}
-          tip="Сетка (G)"
-        >
-          <Grid3x3 size={16} />
-        </ToolBtn>
-        <ToolBtn
-          active={state.showBones}
-          onClick={() => dispatch({ type: "TOGGLE", key: "showBones" })}
-          tip="Кости"
-        >
-          <Layers size={16} />
-        </ToolBtn>
-        <ToolBtn
-          active={state.showCamera}
-          onClick={() => dispatch({ type: "TOGGLE", key: "showCamera" })}
-          tip="Рамка камеры"
-        >
-          <Camera size={16} />
-        </ToolBtn>
-        <button
-          className={`chip ${state.cameraCrop ? "active" : ""}`}
-          title="Обрезка камеры (Shift+C)"
-          onClick={() => dispatch({ type: "TOGGLE", key: "cameraCrop" })}
-        >
-          Обрезка
-        </button>
-        <button
-          className={`chip ${state.selection?.kind === "camera" ? "active" : ""}`}
-          title="Выбрать камеру (C)"
-          onClick={() =>
-            dispatch({ type: "SELECT", selection: { kind: "camera" } })
-          }
-        >
-          Камера
-        </button>
-        <ToolBtn
-          active={state.onionSkin}
-          onClick={() => dispatch({ type: "TOGGLE", key: "onionSkin" })}
-          tip="Onion Skin (O)"
-        >
-          <Eye size={16} />
-        </ToolBtn>
-      </div>
-
-      <div className="tool-group grow-end">
-        <ToolBtn onClick={() => dispatch({ type: "UNDO" })} tip="Отмена">
-          <Undo2 size={16} />
-        </ToolBtn>
-        <ToolBtn onClick={() => dispatch({ type: "REDO" })} tip="Повтор">
-          <Redo2 size={16} />
-        </ToolBtn>
-        <ToolBtn
-          onClick={() => imageRef.current?.click()}
-          tip="Импорт спрайтов (можно несколько)"
-        >
-          <ImagePlus size={16} />
-        </ToolBtn>
-        <ToolBtn onClick={() => bgRef.current?.click()} tip="Добавить фон">
-          <ImageIcon size={16} />
-        </ToolBtn>
-        <ToolBtn onClick={() => audioRef.current?.click()} tip="Импорт аудио">
-          <Mic size={16} />
-        </ToolBtn>
-        <ToolBtn
-          active={state.leftTab === "layers"}
-          onClick={() => dispatch({ type: "SET_LEFT_TAB", tab: "layers" })}
-          tip="Слои"
-        >
-          <Layers size={16} />
-        </ToolBtn>
-        <ToolBtn onClick={() => fileRef.current?.click()} tip="Открыть проект">
-          <FolderOpen size={16} />
-        </ToolBtn>
-        <ToolBtn onClick={downloadProject} tip="Сохранить JSON">
-          <Download size={16} />
-        </ToolBtn>
-        <button
-          className="chip"
-          onClick={() =>
-            dispatch({ type: "SET_PROJECT", project: createEmptyProject() })
-          }
-        >
-          Новый
-        </button>
-      </div>
-
-      <input
-        ref={fileRef}
-        type="file"
-        accept="application/json,.json,.bonetoon.json"
-        hidden
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (file) await loadProjectFile(file);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={imageRef}
-        type="file"
-        accept="image/*"
-        multiple
-        hidden
-        onChange={async (e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = "";
-          if (!files.length) return;
-          const images = await readImageFiles(files);
-          if (
-            images.length === 1 &&
-            state.selection?.kind === "sprite"
-          ) {
-            dispatch({
-              type: "ADD_IMAGE",
-              ...images[0],
-              spriteId: state.selection.id,
-            });
-            return;
-          }
-          dispatch({ type: "ADD_IMAGES", images });
-        }}
-      />
-      <input
-        ref={bgRef}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          const dataUrl = await readFileAsDataUrl(file);
-          const dims = await imageSize(dataUrl);
-          dispatch({
-            type: "ADD_IMAGE",
-            name: file.name.replace(/\.[^.]+$/, "") || "Фон",
-            dataUrl,
-            width: dims.w,
-            height: dims.h,
-            asBackground: true,
-          });
-          dispatch({ type: "SET_LEFT_TAB", tab: "layers" });
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={audioRef}
-        type="file"
-        accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
-        hidden
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          try {
-            const asset = await readAudioFile(file);
-            dispatch({ type: "ADD_AUDIO_ASSET", asset, placeOnTimeline: true });
-          } catch (err) {
-            console.error(err);
-          }
-          e.target.value = "";
-        }}
-      />
-    </header>
-  );
+interface Props {
+  state: ProjectState;
+  dispatch: React.Dispatch<Action>;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
-function ToolBtn({
-  children,
-  active,
-  onClick,
-  tip,
-}: {
-  children: React.ReactNode;
-  active?: boolean;
-  onClick: () => void;
-  tip: string;
-}) {
+const TOOLS: { id: ProjectState["tool"]; icon: React.ReactNode; label: string }[] = [
+  { id: "select",   icon: <MousePointer2 size={16} />, label: "Select (S)" },
+  { id: "rotate",   icon: <RotateCcw size={16} />,    label: "Rotate (R)" },
+  { id: "scale",    icon: <Maximize2 size={16} />,    label: "Scale (T)" },
+  { id: "add_bone", icon: <Bone size={16} />,         label: "Add Bone (B)" },
+  { id: "pan",      icon: <Hand size={16} />,         label: "Pan (H)" },
+  { id: "ik",       icon: <Workflow size={16} />,     label: "IK Drag (I)" },
+];
+
+export default function Toolbar({ state, dispatch, onUndo, onRedo, canUndo, canRedo }: Props) {
   return (
-    <button
-      className={`icon-btn ${active ? "active" : ""}`}
-      title={tip}
-      onClick={onClick}
-    >
-      {children}
-    </button>
+    <div className="toolbar" data-testid="toolbar">
+      {TOOLS.map(tool => (
+        <button
+          key={tool.id}
+          className={`tool-btn${state.tool === tool.id ? " active" : ""}`}
+          onClick={() => dispatch({ type: "SET_TOOL", payload: tool.id })}
+          title={tool.label}
+          data-testid={`tool-${tool.id}`}
+        >
+          {tool.icon}
+        </button>
+      ))}
+
+      <div className="toolbar-sep" />
+
+      <button className={`tool-btn${!canUndo ? " disabled" : ""}`} onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" data-testid="btn-undo">
+        <Undo2 size={16} />
+      </button>
+      <button className={`tool-btn${!canRedo ? " disabled" : ""}`} onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" data-testid="btn-redo">
+        <Redo2 size={16} />
+      </button>
+
+      <div className="toolbar-sep" />
+
+      <button
+        className={`tool-btn${state.autoKey ? " autokey-active" : ""}`}
+        onClick={() => dispatch({ type: "TOGGLE_AUTO_KEY" })}
+        title="Auto-Key: automatically create keyframes when moving bones (A)"
+        data-testid="btn-autokey"
+        style={{ minWidth: 36, gap: 2, padding: "0 5px", fontSize: 10, fontWeight: 600 }}
+      >
+        <Dot size={14} style={{ color: state.autoKey ? "#ff4444" : undefined }} />
+        KEY
+      </button>
+
+      <div className="toolbar-sep" />
+
+      <button className={`tool-btn${state.showGrid ? " active" : ""}`} onClick={() => dispatch({ type: "TOGGLE_GRID" })} title="Toggle Grid (G)" data-testid="btn-grid">
+        <Grid3X3 size={16} />
+      </button>
+      <button className={`tool-btn${state.snap ? " active" : ""}`} onClick={() => dispatch({ type: "TOGGLE_SNAP" })} title="Toggle Snap (X)" data-testid="btn-snap">
+        <Magnet size={16} />
+      </button>
+      <button className={`tool-btn${state.camera.visible ? " active" : ""}`} onClick={() => dispatch({ type: "TOGGLE_CAMERA_VISIBLE" })} title="Toggle Camera Frame (C)" data-testid="btn-camera">
+        <Camera size={16} />
+      </button>
+
+      <button
+        className={`tool-btn${state.onionSkin.enabled ? " active" : ""}`}
+        onClick={() => dispatch({ type: "TOGGLE_ONION_SKIN" })}
+        title="Onion Skin — show ghost frames before/after (O)"
+        data-testid="btn-onion"
+      >
+        <Layers size={16} />
+      </button>
+
+      <div className="toolbar-sep" />
+
+      <button
+        className="tool-btn"
+        onClick={() => dispatch({ type: "SHOW_EXPORT_MODAL", payload: true })}
+        title="Export (Ctrl+E)"
+        data-testid="btn-export"
+        style={{ color: "#e8902a" }}
+      >
+        <Download size={16} />
+      </button>
+
+      <div className="toolbar-sep" />
+      <span className="toolbar-zoom">{Math.round(state.zoom * 100)}%</span>
+    </div>
   );
 }
-

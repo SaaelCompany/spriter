@@ -1,758 +1,423 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  bonesInRect,
-  computeWorldTransforms,
-  getBoneLocal,
-  hitTestBone,
-  hitTestSprite,
-  spritesInRect,
-} from "../engine/bones";
-import { findIkChain, solveTwoBoneIK } from "../engine/ik";
-import { angleBetween, DEG, dist } from "../engine/math";
-import { resolveCameraPose } from "../engine/camera";
-import { readImageFiles } from "../engine/files";
-import { drawScene, screenToWorld, type ViewCamera } from "../engine/render";
-import { usePlaybackPose, useStore } from "../store";
+import { useRef, useEffect, useCallback } from "react";
+import { ProjectState, WorldTransform, Bone, BoneTimelineKey } from "@/spriter/types";
+import { Action } from "@/spriter/reducer";
+import { drawScene } from "@/spriter/canvas";
+import { computeWorldTransforms, degToRad, radToDeg } from "@/spriter/transforms";
+import { getInterpolatedBones } from "@/spriter/interpolation";
+import { solveIK2Bone } from "@/spriter/ik";
 
-type DragState =
-  | {
-      kind: "pan";
-      startX: number;
-      startY: number;
-      panX: number;
-      panY: number;
-    }
-  | {
-      kind: "moveBone";
-      id: string;
-      lastX: number;
-      lastY: number;
-    }
-  | {
-      kind: "rotateBone";
-      id: string;
-      originX: number;
-      originY: number;
-    }
-  | {
-      kind: "scaleBone";
-      id: string;
-      startDist: number;
-      startScaleX: number;
-      startScaleY: number;
-      originX: number;
-      originY: number;
-    }
-  | {
-      kind: "addBone";
-      parentId: string | null;
-      startX: number;
-      startY: number;
-    }
-  | {
-      kind: "ik";
-      tipId: string;
-    }
-  | {
-      kind: "moveSprite";
-      id: string;
-      lastX: number;
-      lastY: number;
-    }
-  | { kind: "moveCamera" }
-  | {
-      kind: "rotateCamera";
-      startAngle: number;
-      startRotation: number;
-    }
-  | {
-      kind: "marquee";
-      startWorldX: number;
-      startWorldY: number;
-      startScreenX: number;
-      startScreenY: number;
-    };
+interface Props {
+  state: ProjectState;
+  dispatch: React.Dispatch<Action>;
+}
 
-export function Viewport() {
-  const { state, dispatch } = useStore();
-  const pose = usePlaybackPose();
-  const anim = pose.animation;
+interface DragState {
+  active: boolean;
+  type: "move" | "rotate" | "pan" | "camera" | "ik";
+  boneId: string | null;
+  ikParentId: string | null;
+  // mouse start in screen space
+  startX: number;
+  startY: number;
+  // world position of mouse at drag start
+  startWorldX: number;
+  startWorldY: number;
+  // displayed bone transform at drag start (from interpolated state)
+  startBoneX: number;
+  startBoneY: number;
+  startBoneRot: number;
+  startBoneLen: number;
+  startBoneScaleX: number;
+  startBoneScaleY: number;
+  startBoneAlpha: number;
+  // pan start
+  startPanX: number;
+  startPanY: number;
+  // camera start
+  startCamX: number;
+  startCamY: number;
+  // whether this drag uses keyframe mode
+  useKeyframe: boolean;
+}
+
+function screenToWorld(sx: number, sy: number, canvas: HTMLCanvasElement, state: ProjectState) {
+  const rect = canvas.getBoundingClientRect();
+  const cx = (sx - rect.left - canvas.width / 2 - state.panX) / state.zoom;
+  const cy = (sy - rect.top - canvas.height / 2 - state.panY) / state.zoom;
+  return { x: cx, y: cy };
+}
+
+function boneHitDistance(wx: number, wy: number, wt: WorldTransform): number | null {
+  const dx = wx - wt.x, dy = wy - wt.y;
+  const rad = -degToRad(wt.rotation);
+  const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+  const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+  const length = wt.length || 50;
+  const hw = Math.max(8, length * 0.18);
+  if (lx < -hw || lx > length + hw) return null;
+  const t = Math.abs(lx - length / 2) / (length / 2 + hw);
+  if (Math.abs(ly) >= hw * (1 - t * 0.8)) return null;
+  const clamped = Math.max(0, Math.min(length, lx));
+  return Math.hypot(lx - clamped, ly);
+}
+
+function cameraLocal(wx: number, wy: number, cam: ProjectState["camera"]) {
+  const dx = wx - cam.x, dy = wy - cam.y;
+  const rad = -degToRad(cam.rotation);
+  return {
+    lx: dx * Math.cos(rad) - dy * Math.sin(rad),
+    ly: dx * Math.sin(rad) + dy * Math.cos(rad),
+  };
+}
+
+/** Camera moves only from its border or corner handles, so bones inside the frame stay selectable. */
+function hitTestCameraHandle(wx: number, wy: number, cam: ProjectState["camera"], zoom: number): boolean {
+  const { lx, ly } = cameraLocal(wx, wy, cam);
+  const hw = cam.width / 2;
+  const hh = cam.height / 2;
+  const pad = 8 / Math.max(zoom, 0.05);
+  const nearCorner =
+    (Math.abs(Math.abs(lx) - hw) <= pad * 1.6 && Math.abs(Math.abs(ly) - hh) <= pad * 1.6);
+  if (nearCorner) return true;
+  const insideOuter = lx >= -hw - pad && lx <= hw + pad && ly >= -hh - pad && ly <= hh + pad;
+  const outsideInner = lx < -hw + pad || lx > hw - pad || ly < -hh + pad || ly > hh - pad;
+  return insideOuter && outsideInner;
+}
+
+/** Returns true if the active animation has ANY keyframe for this bone */
+function boneHasTimeline(state: ProjectState, boneId: string): boolean {
+  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+  if (!anim) return false;
+  return anim.boneTimelines.some(t => t.boneId === boneId && t.keys.length > 0);
+}
+
+/** Get the current interpolated transform for one bone */
+function getDisplayedBone(state: ProjectState, boneId: string): Bone | undefined {
+  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+  if (!anim || anim.boneTimelines.length === 0) return state.entity.bones.find(b => b.id === boneId);
+  const displayed = getInterpolatedBones(state.entity.bones, anim, state.currentFrame);
+  return displayed.find(b => b.id === boneId);
+}
+
+export default function Viewport({ state, dispatch }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dragRef = useRef<DragState | null>(null);
-  const [marqueeBox, setMarqueeBox] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null>(null);
-  const [fileDrop, setFileDrop] = useState(false);
-  const cam = useCallback((): ViewCamera => {
-    const canvas = canvasRef.current!;
-    return {
-      zoom: state.zoom,
-      panX: state.panX,
-      panY: state.panY,
-      width: canvas.clientWidth,
-      height: canvas.clientHeight,
-    };
-  }, [state.zoom, state.panX, state.panY]);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<DragState>({
+    active: false, type: "move", boneId: null, ikParentId: null,
+    startX: 0, startY: 0, startWorldX: 0, startWorldY: 0,
+    startBoneX: 0, startBoneY: 0, startBoneRot: 0,
+    startBoneLen: 50, startBoneScaleX: 1, startBoneScaleY: 1, startBoneAlpha: 1,
+    startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+    useKeyframe: false,
+  });
+  const spaceDown = useRef(false);
 
-  useEffect(() => {
+  /** Always returns the display (interpolated) bones for rendering */
+  const getDisplayBones = useCallback(() => {
+    const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
+    if (!anim || anim.boneTimelines.length === 0) return state.entity.bones;
+    return getInterpolatedBones(state.entity.bones, anim, state.currentFrame);
+  }, [state]);
+
+  const render = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const parent = canvas.parentElement;
-    if (!parent) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const displayBones = getDisplayBones();
+    const wts = computeWorldTransforms(displayBones);
+    drawScene(ctx, canvas.width, canvas.height, state, wts);
+  }, [state, getDisplayBones]);
 
-    const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const w = parent.clientWidth;
-      const h = parent.clientHeight;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      const ctx = canvas.getContext("2d");
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paint();
-    };
+  useEffect(() => { render(); }, [render]);
 
-    const paint = () => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      drawScene(ctx, state.project, {
-        time: pose.time,
-        useAnimation: pose.useAnimation,
-        showGrid: state.showGrid,
-        showBones: state.showBones,
-        showCamera: state.showCamera,
-        cameraCrop: state.cameraCrop,
-        onionSkin:
-          state.onionSkin &&
-          pose.useAnimation &&
-          state.playMode === "animation",
-        selectionId:
-          state.selection && state.selection.kind !== "camera"
-            ? state.selection.id
-            : null,
-        selectionKind: state.selection?.kind ?? null,
-        animation: pose.animation,
-        cam: {
-          zoom: state.zoom,
-          panX: state.panX,
-          panY: state.panY,
-          width: canvas.clientWidth,
-          height: canvas.clientHeight,
-        },
-      });
-    };
-
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(parent);
-
-    let raf = 0;
-    const loop = () => {
-      paint();
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-
-    return () => {
-      ro.disconnect();
-      cancelAnimationFrame(raf);
-    };
-  }, [state, pose]);
-
-  const toWorld = (e: React.PointerEvent) => {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
-    const scenePose = resolveCameraPose(
-      state.project,
-      pose.animation,
-      pose.time,
-      pose.useAnimation,
-    );
-    return screenToWorld(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      cam(),
-      scenePose,
-      state.cameraCrop,
-    );
-  };
-
-  const onPointerDown = (e: React.PointerEvent) => {
-    const canvas = canvasRef.current!;
-    canvas.setPointerCapture(e.pointerId);
-    const world = toWorld(e);
-    if (state.playMode === "composition") return;
-    const layerLocked = (layerId: string) =>
-      state.project.layers.find((l) => l.id === layerId)?.locked;
-    const useAnim = pose.useAnimation;
-    const worldMap = computeWorldTransforms(
-      state.project.bones,
-      anim,
-      pose.time,
-      useAnim,
-    );
-    const scenePose = resolveCameraPose(
-      state.project,
-      anim,
-      pose.time,
-      useAnim,
-    );
-
-    if (e.button === 1 || state.tool === "pan" || e.shiftKey) {
-      dragRef.current = {
-        kind: "pan",
-        startX: e.clientX,
-        startY: e.clientY,
-        panX: state.panX,
-        panY: state.panY,
-      };
-      return;
-    }
-
-    if (state.tool === "marquee") {
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      dragRef.current = {
-        kind: "marquee",
-        startWorldX: world.x,
-        startWorldY: world.y,
-        startScreenX: sx,
-        startScreenY: sy,
-      };
-      setMarqueeBox({ left: sx, top: sy, width: 0, height: 0 });
-      return;
-    }
-
-    if (
-      state.selection?.kind === "camera" ||
-      (e.altKey && state.tool === "select")
-    ) {
-      dispatch({ type: "SELECT", selection: { kind: "camera" } });
-      dispatch({ type: "PUSH_HISTORY" });
-      if (state.tool === "rotate") {
-        const canvas = canvasRef.current!;
-        const rect = canvas.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2 + state.panX;
-        const cy = rect.top + rect.height / 2 + state.panY;
-        dragRef.current = {
-          kind: "rotateCamera",
-          startAngle: Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI),
-          startRotation: scenePose.rotation,
-        };
-      } else {
-        dragRef.current = { kind: "moveCamera" };
-      }
-      return;
-    }
-
-    if (state.tool === "addBone") {
-      const parentId =
-        state.selection?.kind === "bone" ? state.selection.id : null;
-      const parentWorld = parentId ? worldMap.get(parentId) : null;
-      dragRef.current = {
-        kind: "addBone",
-        parentId,
-        startX: parentWorld ? parentWorld.tipX : world.x,
-        startY: parentWorld ? parentWorld.tipY : world.y,
-      };
-      return;
-    }
-
-    if (state.tool === "ik") {
-      const tip =
-        state.selection?.kind === "bone"
-          ? state.selection.id
-          : hitTestBone(worldMap, state.project.bones, world.x, world.y, 14);
-      if (tip && findIkChain(state.project.bones, tip)) {
-        dispatch({ type: "SELECT", selection: { kind: "bone", id: tip } });
-        dispatch({ type: "PUSH_HISTORY" });
-        dragRef.current = { kind: "ik", tipId: tip };
-      }
-      return;
-    }
-
-    const visibleBones = state.project.bones.filter((b) => {
-      const layer = state.project.layers.find((l) => l.id === b.layerId);
-      return layer?.visible !== false && !layer?.locked;
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+    const ro = new ResizeObserver(() => {
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
+      render();
     });
-    const visibleSprites = state.project.sprites.filter((s) => {
-      const layer = state.project.layers.find((l) => l.id === s.layerId);
-      return layer?.visible !== false && !layer?.locked && s.visible;
-    });
-    const boneId = hitTestBone(worldMap, visibleBones, world.x, world.y, 12);
-    const spriteId = hitTestSprite(
-      visibleSprites,
-      worldMap,
-      anim,
-      pose.time,
-      useAnim,
-      world.x,
-      world.y,
-    );
+    ro.observe(container);
+    canvas.width = container.clientWidth;
+    canvas.height = container.clientHeight;
+    return () => ro.disconnect();
+  }, [render]);
 
-    if (boneId) {
-      const bone = state.project.bones.find((b) => b.id === boneId);
-      if (bone && layerLocked(bone.layerId)) return;
-      dispatch({ type: "SELECT", selection: { kind: "bone", id: boneId } });
-      dispatch({ type: "PUSH_HISTORY" });
-      const w = worldMap.get(boneId)!;
-      if (state.tool === "rotate") {
-        dragRef.current = {
-          kind: "rotateBone",
-          id: boneId,
-          originX: w.worldX,
-          originY: w.worldY,
-        };
-      } else if (state.tool === "scale") {
-        dragRef.current = {
-          kind: "scaleBone",
-          id: boneId,
-          startDist: Math.max(1, dist(world, { x: w.worldX, y: w.worldY })),
-          startScaleX: w.scaleX,
-          startScaleY: w.scaleY,
-          originX: w.worldX,
-          originY: w.worldY,
-        };
-      } else {
-        dragRef.current = {
-          kind: "moveBone",
-          id: boneId,
-          lastX: world.x,
-          lastY: world.y,
-        };
-      }
-      return;
-    }
+  /** Dispatch either ADD_KEYFRAME or UPDATE_BONE depending on autoKey mode */
+  const dispatchBoneUpdate = useCallback((
+    boneId: string,
+    transform: Partial<{ x: number; y: number; rotation: number; scaleX: number; scaleY: number; alpha: number; length: number }>,
+    currentFrame: number,
+    displayedBone: Bone
+  ) => {
+    const hasTimeline = boneHasTimeline(state, boneId);
+    const shouldKeyframe = state.autoKey || hasTimeline;
 
-    if (spriteId) {
-      dispatch({ type: "SELECT", selection: { kind: "sprite", id: spriteId } });
-      dispatch({ type: "PUSH_HISTORY" });
-      dragRef.current = {
-        kind: "moveSprite",
-        id: spriteId,
-        lastX: world.x,
-        lastY: world.y,
+    if (shouldKeyframe) {
+      const frame = Math.round(currentFrame);
+      const fullTransform: BoneTimelineKey["transform"] = {
+        x: displayedBone.x,
+        y: displayedBone.y,
+        rotation: displayedBone.rotation,
+        scaleX: displayedBone.scaleX,
+        scaleY: displayedBone.scaleY,
+        alpha: displayedBone.alpha,
+        length: displayedBone.length,
+        ...transform,
       };
-      return;
+      dispatch({ type: "ADD_KEYFRAME", payload: { boneId, frame, transform: fullTransform } });
+    } else {
+      dispatch({ type: "UPDATE_BONE", payload: { id: boneId, ...transform } });
     }
+  }, [state, dispatch]);
 
-    dispatch({ type: "SELECT", selection: null });
-  };
-
-  const onPointerMove = (e: React.PointerEvent) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    const world = toWorld(e);
-    const useAnim = state.mode === "animate";
-
-    if (drag.kind === "pan") {
-      dispatch({
-        type: "SET_VIEW",
-        panX: drag.panX + (e.clientX - drag.startX),
-        panY: drag.panY + (e.clientY - drag.startY),
-      });
-      return;
-    }
-
-    if (drag.kind === "marquee") {
-      const canvas = canvasRef.current!;
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      setMarqueeBox({
-        left: Math.min(drag.startScreenX, sx),
-        top: Math.min(drag.startScreenY, sy),
-        width: Math.abs(sx - drag.startScreenX),
-        height: Math.abs(sy - drag.startScreenY),
-      });
-      return;
-    }
-
-    if (drag.kind === "moveBone") {
-      const bone = state.project.bones.find((b) => b.id === drag.id);
-      if (!bone) return;
-      const local = getBoneLocal(bone, anim, state.time, useAnim);
-      const dx = world.x - drag.lastX;
-      const dy = world.y - drag.lastY;
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      if (state.mode === "setup") {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          rest: { x: local.x + dx, y: local.y + dy },
-          recordHistory: false,
-        });
-      } else {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          animate: { x: local.x + dx, y: local.y + dy },
-          recordHistory: false,
-        });
-      }
-      return;
-    }
-
-    if (drag.kind === "rotateBone") {
-      const bone = state.project.bones.find((b) => b.id === drag.id);
-      if (!bone) return;
-      const worldMap = computeWorldTransforms(
-        state.project.bones,
-        anim,
-        state.time,
-        useAnim,
-      );
-      const w = worldMap.get(bone.id)!;
-      const local = getBoneLocal(bone, anim, state.time, useAnim);
-      const desiredWorld = angleBetween(
-        { x: drag.originX, y: drag.originY },
-        world,
-      );
-      const base = w.worldRotation - local.rotation;
-      const nextRot = desiredWorld - base;
-      if (state.mode === "setup") {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          rest: { rotation: nextRot },
-          recordHistory: false,
-        });
-      } else {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          animate: { ...local, rotation: nextRot },
-          recordHistory: false,
-        });
-      }
-      return;
-    }
-
-    if (drag.kind === "scaleBone") {
-      const bone = state.project.bones.find((b) => b.id === drag.id);
-      if (!bone) return;
-      const local = getBoneLocal(bone, anim, state.time, useAnim);
-      const d = Math.max(1, dist(world, { x: drag.originX, y: drag.originY }));
-      const factor = d / drag.startDist;
-      const sx = drag.startScaleX * factor;
-      const sy = drag.startScaleY * factor;
-      if (state.mode === "setup") {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          rest: { scaleX: sx, scaleY: sy },
-          recordHistory: false,
-        });
-      } else {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: bone.id,
-          patch: {},
-          animate: { ...local, scaleX: sx, scaleY: sy },
-          recordHistory: false,
-        });
-      }
-      return;
-    }
-
-    if (drag.kind === "ik") {
-      const chain = findIkChain(state.project.bones, drag.tipId);
-      if (!chain) return;
-      const worldMap = computeWorldTransforms(
-        state.project.bones,
-        anim,
-        state.time,
-        useAnim,
-      );
-      const pw = worldMap.get(chain.parent.id)!;
-      const cw = worldMap.get(chain.child.id)!;
-      const parentLocal = getBoneLocal(chain.parent, anim, state.time, useAnim);
-      const childLocal = getBoneLocal(chain.child, anim, state.time, useAnim);
-      const solved = solveTwoBoneIK(
-        chain.parent,
-        chain.child,
-        pw,
-        cw,
-        world,
-        parentLocal,
-        childLocal,
-      );
-      if (state.mode === "setup") {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: chain.parent.id,
-          patch: {},
-          rest: { rotation: solved.parent.rotation },
-          recordHistory: false,
-        });
-        dispatch({
-          type: "UPDATE_BONE",
-          id: chain.child.id,
-          patch: {},
-          rest: { rotation: solved.child.rotation },
-          recordHistory: false,
-        });
-      } else {
-        dispatch({
-          type: "UPDATE_BONE",
-          id: chain.parent.id,
-          patch: {},
-          animate: { ...parentLocal, rotation: solved.parent.rotation },
-          recordHistory: false,
-        });
-        dispatch({
-          type: "UPDATE_BONE",
-          id: chain.child.id,
-          patch: {},
-          animate: { ...childLocal, rotation: solved.child.rotation },
-          recordHistory: false,
-        });
-      }
-      return;
-    }
-
-    if (drag.kind === "moveSprite") {
-      const sprite = state.project.sprites.find((s) => s.id === drag.id);
-      if (!sprite) return;
-      const dx = world.x - drag.lastX;
-      const dy = world.y - drag.lastY;
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      dispatch({
-        type: "UPDATE_SPRITE",
-        id: sprite.id,
-        patch: {},
-        local: { x: sprite.local.x + dx, y: sprite.local.y + dy },
-        recordHistory: false,
-      });
-      return;
-    }
-
-    if (drag.kind === "moveCamera") {
-      const scenePose = resolveCameraPose(
-        state.project,
-        anim,
-        pose.time,
-        useAnim,
-      );
-      const invZ = 1 / (Math.max(0.05, state.zoom) * Math.max(0.05, scenePose.zoom));
-      let dx = e.movementX * invZ;
-      let dy = e.movementY * invZ;
-      if (state.cameraCrop) {
-        const r = scenePose.rotation * DEG;
-        const c = Math.cos(r);
-        const s = Math.sin(r);
-        const rx = dx * c - dy * s;
-        const ry = dx * s + dy * c;
-        dx = -rx;
-        dy = -ry;
-      }
-      dispatch({
-        type: "SET_CAMERA_POSE",
-        pose: { x: scenePose.x + dx, y: scenePose.y + dy },
-        recordHistory: false,
-      });
-      return;
-    }
-
-    if (drag.kind === "rotateCamera") {
-      const canvas = canvasRef.current!;
-      const rect = canvas.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2 + state.panX;
-      const cy = rect.top + rect.height / 2 + state.panY;
-      const ang =
-        Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
-      dispatch({
-        type: "SET_CAMERA_POSE",
-        pose: {
-          rotation: drag.startRotation + (ang - drag.startAngle),
-        },
-        recordHistory: false,
-      });
-    }
-  };
-
-  const onPointerUp = (e: React.PointerEvent) => {
-    const drag = dragRef.current;
-    dragRef.current = null;
-    if (!drag) return;
-    if (drag.kind === "addBone") {
-      const world = toWorld(e);
-      dispatch({
-        type: "ADD_BONE",
-        parentId: drag.parentId,
-        x: drag.startX,
-        y: drag.startY,
-        tipX: world.x,
-        tipY: world.y,
-      });
-      return;
-    }
-    if (drag.kind === "marquee") {
-      const end = toWorld(e);
-      setMarqueeBox(null);
-      const useAnim = pose.useAnimation;
-      const worldMap = computeWorldTransforms(
-        state.project.bones,
-        anim,
-        pose.time,
-        useAnim,
-      );
-      const visibleBones = state.project.bones.filter((b) => {
-        const layer = state.project.layers.find((l) => l.id === b.layerId);
-        return layer?.visible !== false && !layer?.locked;
-      });
-      const visibleSprites = state.project.sprites.filter((s) => {
-        const layer = state.project.layers.find((l) => l.id === s.layerId);
-        return layer?.visible !== false && !layer?.locked && s.visible;
-      });
-      const boneHits = bonesInRect(
-        worldMap,
-        visibleBones,
-        drag.startWorldX,
-        drag.startWorldY,
-        end.x,
-        end.y,
-      );
-      if (boneHits.length) {
-        dispatch({
-          type: "SELECT",
-          selection: { kind: "bone", id: boneHits[0] },
-        });
-        return;
-      }
-      const spriteHits = spritesInRect(
-        visibleSprites,
-        worldMap,
-        anim,
-        pose.time,
-        useAnim,
-        drag.startWorldX,
-        drag.startWorldY,
-        end.x,
-        end.y,
-      );
-      if (spriteHits.length) {
-        dispatch({
-          type: "SELECT",
-          selection: { kind: "sprite", id: spriteHits[0] },
-        });
-        return;
-      }
-      dispatch({ type: "SELECT", selection: null });
-    }
-  };
-
-  const onWheel = (e: React.WheelEvent) => {
+  const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     e.preventDefault();
-    if (e.shiftKey) {
-      dispatch({
-        type: "SET_VIEW",
-        panX: state.panX - e.deltaX,
-        panY: state.panY - e.deltaY,
-      });
+
+    if (e.button === 1 || spaceDown.current) {
+      drag.current = {
+        ...drag.current, active: true, type: "pan",
+        startX: e.clientX, startY: e.clientY,
+        startPanX: state.panX, startPanY: state.panY,
+        boneId: null, ikParentId: null, useKeyframe: false,
+      };
       return;
     }
+    if (e.button !== 0) return;
+
+    const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+
+    if (state.tool === "add_bone") {
+      const parentId = state.selectedBoneId || null;
+      let localX = world.x, localY = world.y;
+      if (parentId) {
+        const displayBones = getDisplayBones();
+        const wts = computeWorldTransforms(displayBones);
+        const parentWt = wts[parentId];
+        if (parentWt) {
+          const dx = world.x - parentWt.x, dy = world.y - parentWt.y;
+          const rad = -degToRad(parentWt.rotation);
+          localX = (dx * Math.cos(rad) - dy * Math.sin(rad)) / (parentWt.scaleX || 1);
+          localY = (dx * Math.sin(rad) + dy * Math.cos(rad)) / (parentWt.scaleY || 1);
+        }
+      }
+      dispatch({ type: "ADD_BONE", payload: { parentId, x: Math.round(localX), y: Math.round(localY) } });
+      dispatch({ type: "SET_TOOL", payload: "select" });
+      return;
+    }
+
+    // Bone hit test using display bones. Closest bone wins when shapes overlap.
+    const displayBones = getDisplayBones();
+    const wts = computeWorldTransforms(displayBones);
+    let hitBone: string | null = null;
+    let hitDistance = Infinity;
+    for (const bone of displayBones) {
+      const wt = wts[bone.id];
+      if (!wt) continue;
+      const distance = boneHitDistance(world.x, world.y, wt);
+      if (distance !== null && distance < hitDistance) {
+        hitDistance = distance;
+        hitBone = bone.id;
+      }
+    }
+
+    // Camera drag only from the frame border, and only when no bone was hit.
+    if (!hitBone && state.camera.visible && (state.tool === "select" || state.tool === "pan")) {
+      if (hitTestCameraHandle(world.x, world.y, state.camera, state.zoom)) {
+        drag.current = {
+          ...drag.current, active: true, type: "camera",
+          startX: e.clientX, startY: e.clientY,
+          startCamX: state.camera.x, startCamY: state.camera.y,
+          startWorldX: world.x, startWorldY: world.y,
+          boneId: null, ikParentId: null, useKeyframe: false,
+        };
+        return;
+      }
+    }
+
+    if (hitBone) {
+      dispatch({ type: "SELECT_BONE", payload: hitBone });
+      const wt = wts[hitBone];
+      // Use the DISPLAYED bone position as start (critical for keyframe fix)
+      const displayedBone = displayBones.find(b => b.id === hitBone)!;
+      if (!wt || !displayedBone) return;
+
+      if (state.tool === "ik") {
+        drag.current = {
+          ...drag.current, active: true, type: "ik", boneId: hitBone,
+          ikParentId: displayedBone.parentId,
+          startX: e.clientX, startY: e.clientY,
+          startWorldX: world.x, startWorldY: world.y,
+          startBoneX: displayedBone.x, startBoneY: displayedBone.y,
+          startBoneRot: displayedBone.rotation, startBoneLen: displayedBone.length,
+          startBoneScaleX: displayedBone.scaleX, startBoneScaleY: displayedBone.scaleY,
+          startBoneAlpha: displayedBone.alpha,
+          startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+          useKeyframe: false,
+        };
+        return;
+      }
+
+      const rotHandleX = wt.x + Math.cos(degToRad(wt.rotation)) * (wt.length || 50);
+      const rotHandleY = wt.y + Math.sin(degToRad(wt.rotation)) * (wt.length || 50);
+      const isRotHandle = Math.hypot(world.x - rotHandleX, world.y - rotHandleY) < 15 / state.zoom;
+
+      drag.current = {
+        ...drag.current, active: true,
+        type: (state.tool === "rotate" || isRotHandle) ? "rotate" : "move",
+        boneId: hitBone,
+        ikParentId: null,
+        startX: e.clientX, startY: e.clientY,
+        startWorldX: world.x, startWorldY: world.y,
+        // Store from the DISPLAYED bone, not the base bone
+        startBoneX: displayedBone.x, startBoneY: displayedBone.y,
+        startBoneRot: displayedBone.rotation, startBoneLen: displayedBone.length,
+        startBoneScaleX: displayedBone.scaleX, startBoneScaleY: displayedBone.scaleY,
+        startBoneAlpha: displayedBone.alpha,
+        startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+        useKeyframe: boneHasTimeline(state, hitBone) || state.autoKey,
+      };
+    } else {
+      dispatch({ type: "SELECT_BONE", payload: null });
+    }
+  };
+
+  const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !drag.current.active) return;
+    const d = drag.current;
+
+    if (d.type === "pan") {
+      dispatch({ type: "UPDATE_VIEWPORT", payload: { panX: d.startPanX + e.clientX - d.startX, panY: d.startPanY + e.clientY - d.startY } });
+      return;
+    }
+
+    if (d.type === "camera") {
+      const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+      dispatch({ type: "UPDATE_CAMERA", payload: { x: d.startCamX + (world.x - d.startWorldX), y: d.startCamY + (world.y - d.startWorldY) } });
+      return;
+    }
+
+    if (!d.boneId) return;
+
+    const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+
+    if (d.type === "ik" && d.ikParentId) {
+      const displayBones = getDisplayBones();
+      const wts = computeWorldTransforms(displayBones);
+      const parentDisplayBone = displayBones.find(b => b.id === d.ikParentId);
+      const parentWt = d.ikParentId ? wts[d.ikParentId] : null;
+      if (!parentDisplayBone || !parentWt) return;
+
+      const endDisplayBone = displayBones.find(b => b.id === d.boneId);
+      if (!endDisplayBone) return;
+
+      const result = solveIK2Bone(parentWt.x, parentWt.y, parentDisplayBone.length || 50, endDisplayBone.length || 50, world.x, world.y);
+
+      const grandParentWt = parentDisplayBone.parentId ? wts[parentDisplayBone.parentId] : null;
+      const parentLocalRot = grandParentWt ? result.bone1Rotation - grandParentWt.rotation : result.bone1Rotation;
+
+      // Use the same auto-key/keyframe logic for IK
+      const parentDisplayed = displayBones.find(b => b.id === d.ikParentId)!;
+      const endDisplayed = endDisplayBone;
+
+      dispatchBoneUpdate(d.ikParentId, { rotation: parentLocalRot }, state.currentFrame, parentDisplayed);
+      dispatchBoneUpdate(d.boneId, { rotation: result.bone2Rotation }, state.currentFrame, endDisplayed);
+      return;
+    }
+
+    // For move/rotate, use display bones for parent transform
+    const displayBones = getDisplayBones();
+    const wts = computeWorldTransforms(displayBones);
+    const displayedBone = displayBones.find(b => b.id === d.boneId);
+    if (!displayedBone) return;
+
+    if (d.type === "move") {
+      const worldDx = world.x - d.startWorldX;
+      const worldDy = world.y - d.startWorldY;
+
+      // Convert world delta to parent-local delta using DISPLAY parent transform
+      let ldx = worldDx, ldy = worldDy;
+      if (displayedBone.parentId) {
+        const parentWt = wts[displayedBone.parentId];
+        if (parentWt) {
+          const rad = -degToRad(parentWt.rotation);
+          ldx = (worldDx * Math.cos(rad) - worldDy * Math.sin(rad)) / (parentWt.scaleX || 1);
+          ldy = (worldDx * Math.sin(rad) + worldDy * Math.cos(rad)) / (parentWt.scaleY || 1);
+        }
+      }
+
+      let nx = d.startBoneX + ldx;
+      let ny = d.startBoneY + ldy;
+      if (state.snap) { nx = Math.round(nx); ny = Math.round(ny); }
+
+      dispatchBoneUpdate(d.boneId, { x: nx, y: ny }, state.currentFrame, displayedBone);
+
+    } else if (d.type === "rotate") {
+      const wt = wts[d.boneId];
+      if (!wt) return;
+      const angleToStart = Math.atan2(d.startWorldY - wt.y, d.startWorldX - wt.x);
+      const angleToCurrent = Math.atan2(world.y - wt.y, world.x - wt.x);
+      let delta = radToDeg(angleToCurrent - angleToStart);
+      if (state.snap) delta = Math.round(delta / 15) * 15;
+      const newRot = d.startBoneRot + delta;
+
+      dispatchBoneUpdate(d.boneId, { rotation: newRot }, state.currentFrame, displayedBone);
+    }
+  };
+
+  const onMouseUp = () => { drag.current.active = false; };
+
+  const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
-    dispatch({
-      type: "SET_VIEW",
-      zoom: Math.min(4, Math.max(0.2, state.zoom * factor)),
-    });
+    dispatch({ type: "UPDATE_VIEWPORT", payload: { zoom: Math.max(0.05, Math.min(10, state.zoom * factor)) } });
   };
 
-  const onFileDragOver = (e: React.DragEvent) => {
-    if (![...e.dataTransfer.types].includes("Files")) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    setFileDrop(true);
-  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+      if (e.code === "Space") { spaceDown.current = true; e.preventDefault(); }
+    };
+    const onKeyUp = (e: KeyboardEvent) => { if (e.code === "Space") spaceDown.current = false; };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); };
+  }, []);
 
-  const onFileDrop = async (e: React.DragEvent) => {
-    if (![...e.dataTransfer.types].includes("Files")) return;
-    e.preventDefault();
-    setFileDrop(false);
-    const images = await readImageFiles([...e.dataTransfer.files]);
-    if (!images.length) return;
-    dispatch({ type: "ADD_IMAGES", images });
-  };
+  const cursor =
+    state.tool === "pan" || spaceDown.current ? "grab"
+    : state.tool === "rotate" ? "crosshair"
+    : state.tool === "add_bone" ? "cell"
+    : state.tool === "ik" ? "crosshair"
+    : "default";
 
   return (
-    <div
-      className={`viewport ${fileDrop ? "file-drop" : ""}`}
-      onDragOver={onFileDragOver}
-      onDragLeave={() => setFileDrop(false)}
-      onDrop={(e) => void onFileDrop(e)}
-    >
+    <div ref={containerRef} className="viewport" data-testid="viewport" style={{ position: "relative" }}>
       <canvas
         ref={canvasRef}
-        className={
-          state.tool === "marquee"
-            ? "cursor-crosshair"
-            : state.tool === "select"
-              ? "cursor-select"
-              : undefined
-        }
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={(e) => {
-          setMarqueeBox(null);
-          onPointerUp(e);
-        }}
+        style={{ display: "block", cursor }}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={onMouseUp}
         onWheel={onWheel}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={e => e.preventDefault()}
+        data-testid="viewport-canvas"
       />
-      {marqueeBox && (
-        <div
-          className="marquee-rect"
-          style={{
-            left: marqueeBox.left,
-            top: marqueeBox.top,
-            width: marqueeBox.width,
-            height: marqueeBox.height,
-          }}
-        />
-      )}
-      <div className="viewport-hint">
-        {state.playMode === "composition"
-          ? `Мультик${pose.clipLabel ? ` · ${pose.clipLabel}` : ""}`
-          : state.mode === "setup"
-            ? "Режим скелета"
-            : "Режим анимации"}{" "}
-        · {toolLabel(state.tool)} · {Math.round(state.zoom * 100)}%
+      <div className="viewport-overlay">
+        <span className="zoom-badge">{Math.round(state.zoom * 100)}%</span>
+        <span className="frame-badge">Frame {Math.round(state.currentFrame)}</span>
+        {state.isPlaying && <span className="playing-badge">PLAYING</span>}
+        {state.tool === "ik" && <span className="tool-badge">IK</span>}
+        {state.autoKey && <span className="autokey-badge">AUTO-KEY</span>}
       </div>
     </div>
   );
-}
-
-function toolLabel(tool: string) {
-  switch (tool) {
-    case "select":
-      return "Выделение";
-    case "marquee":
-      return "Рамка";
-    case "rotate":
-      return "Поворот";
-    case "scale":
-      return "Масштаб";
-    case "addBone":
-      return "Новая кость";
-    case "pan":
-      return "Панорама";
-    case "ik":
-      return "IK";
-    default:
-      return tool;
-  }
 }
