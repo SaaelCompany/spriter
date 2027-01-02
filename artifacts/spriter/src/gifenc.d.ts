@@ -1,5 +1,5 @@
 declare module "gifenc" {
-  export function GIFEncoder(opts?: { auto?: boolean }): {
+  export function GIFEncoder(): {
     writeFrame: (
       index: Uint8Array,
       width: number,
@@ -7,7 +7,6 @@ declare module "gifenc" {
       opts?: {
         palette?: number[][];
         delay?: number;
-        repeat?: number;
         transparent?: boolean;
         dispose?: number;
       },
@@ -17,13 +16,12 @@ declare module "gifenc" {
     bytesView: () => Uint8Array;
   };
   export function quantize(
-    rgba: Uint8Array | Uint8ClampedArray,
+    data: Uint8ClampedArray | Uint8Array,
     maxColors: number,
-    options?: { format?: string; oneBitAlpha?: boolean; clearAlpha?: boolean },
+    opts?: { format?: string },
   ): number[][];
   export function applyPalette(
-    rgba: Uint8Array | Uint8ClampedArray,
+    data: Uint8ClampedArray | Uint8Array,
     palette: number[][],
-    format?: string,
   ): Uint8Array;
 }
