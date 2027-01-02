@@ -1,4 +1,4 @@
-import { MousePointer2, RotateCcw, Maximize2, Bone, Hand, Undo2, Redo2, Grid3X3, Magnet, Workflow, Camera, Download, Dot, Layers } from "lucide-react";
+import { MousePointer2, RotateCcw, Maximize2, Bone, Hand, Undo2, Redo2, Grid3X3, Magnet, Workflow, Camera, Download, Dot, Layers, EyeOff } from "lucide-react";
 import { ProjectState } from "@/spriter/types";
 import { Action } from "@/spriter/reducer";
 
@@ -9,6 +9,7 @@ interface Props {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  autosaveLabel: string;
 }
 
 const TOOLS: { id: ProjectState["tool"]; icon: React.ReactNode; label: string }[] = [
@@ -20,7 +21,7 @@ const TOOLS: { id: ProjectState["tool"]; icon: React.ReactNode; label: string }[
   { id: "ik",       icon: <Workflow size={16} />,     label: "IK Drag (I)" },
 ];
 
-export default function Toolbar({ state, dispatch, onUndo, onRedo, canUndo, canRedo }: Props) {
+export default function Toolbar({ state, dispatch, onUndo, onRedo, canUndo, canRedo, autosaveLabel }: Props) {
   return (
     <div className="toolbar" data-testid="toolbar">
       {TOOLS.map(tool => (
@@ -68,6 +69,9 @@ export default function Toolbar({ state, dispatch, onUndo, onRedo, canUndo, canR
       <button className={`tool-btn${state.camera.visible ? " active" : ""}`} onClick={() => dispatch({ type: "TOGGLE_CAMERA_VISIBLE" })} title="Toggle Camera Frame (C)" data-testid="btn-camera">
         <Camera size={16} />
       </button>
+      <button className={`tool-btn${state.showBones ? " active" : ""}`} onClick={() => dispatch({ type: "TOGGLE_BONES" })} title="Show or hide bones (V)" data-testid="btn-bones">
+        <EyeOff size={16} />
+      </button>
 
       <button
         className={`tool-btn${state.onionSkin.enabled ? " active" : ""}`}
@@ -92,6 +96,7 @@ export default function Toolbar({ state, dispatch, onUndo, onRedo, canUndo, canR
 
       <div className="toolbar-sep" />
       <span className="toolbar-zoom">{Math.round(state.zoom * 100)}%</span>
+      <span className="toolbar-zoom" data-testid="autosave-label">{autosaveLabel}</span>
     </div>
   );
 }

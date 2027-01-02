@@ -1,4 +1,5 @@
 import { ProjectState } from "./types";
+import { normalizeProject } from "./normalize";
 
 export function saveProject(state: ProjectState): void {
   const data = JSON.stringify({ version: 1, project: state }, null, 2);
@@ -20,7 +21,7 @@ export function loadProject(file: File): Promise<ProjectState> {
       try {
         const text = e.target?.result as string;
         const parsed = JSON.parse(text);
-        const project: ProjectState = parsed.project || parsed;
+        const project: ProjectState = normalizeProject(parsed.project || parsed);
         resolve(project);
       } catch (err) {
         reject(new Error("Invalid project file"));

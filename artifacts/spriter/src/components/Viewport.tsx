@@ -1,28 +1,31 @@
-import { useRef, useEffect, useCallback } from "react";
-import { ProjectState, WorldTransform, Bone, BoneTimelineKey } from "@/spriter/types";
-import { Action } from "@/spriter/reducer";
-import { drawScene } from "@/spriter/canvas";
+import { useRef, useEffect, useCallback, useState } from "react";
+import { ProjectState, WorldTransform, Bone, SpriteSlot } from "@/spriter/types";
+import { Action, spriteTransformOf } from "@/spriter/reducer";
+import { drawScene, hitTestSprite, hitTestSpriteHandle, spritePivotLocal, spriteWorldOrigin } from "@/spriter/canvas";
+import { importSpriteFiles } from "@/spriter/spriteImport";
 import { computeWorldTransforms, degToRad, radToDeg } from "@/spriter/transforms";
-import { getInterpolatedBones } from "@/spriter/interpolation";
 import { solveIK2Bone } from "@/spriter/ik";
+import { resolveView } from "@/spriter/resolve";
+import { subscribeImages } from "@/spriter/imageCache";
+import { applyBoneEdit, applySlotEdit, boneHasTimeline, slotHasTimeline } from "@/spriter/boneEdit";
 
 interface Props {
   state: ProjectState;
   dispatch: React.Dispatch<Action>;
 }
 
+type DragType = "move" | "rotate" | "scale" | "pan" | "camera" | "ik" | "sprite-move" | "sprite-rotate" | "sprite-scale";
+
 interface DragState {
   active: boolean;
-  type: "move" | "rotate" | "pan" | "camera" | "ik";
+  type: DragType;
   boneId: string | null;
+  slotId: string | null;
   ikParentId: string | null;
-  // mouse start in screen space
   startX: number;
   startY: number;
-  // world position of mouse at drag start
   startWorldX: number;
   startWorldY: number;
-  // displayed bone transform at drag start (from interpolated state)
   startBoneX: number;
   startBoneY: number;
   startBoneRot: number;
@@ -30,14 +33,16 @@ interface DragState {
   startBoneScaleX: number;
   startBoneScaleY: number;
   startBoneAlpha: number;
-  // pan start
   startPanX: number;
   startPanY: number;
-  // camera start
   startCamX: number;
   startCamY: number;
-  // whether this drag uses keyframe mode
+  startDist: number;
+  startSlot: SpriteSlot | null;
   useKeyframe: boolean;
+  scaleFromHandle: boolean;
+  startHandleX: number;
+  startHandleY: number;
 }
 
 function screenToWorld(sx: number, sy: number, canvas: HTMLCanvasElement, state: ProjectState) {
@@ -70,7 +75,6 @@ function cameraLocal(wx: number, wy: number, cam: ProjectState["camera"]) {
   };
 }
 
-/** Camera moves only from its border or corner handles, so bones inside the frame stay selectable. */
 function hitTestCameraHandle(wx: number, wy: number, cam: ProjectState["camera"], zoom: number): boolean {
   const { lx, ly } = cameraLocal(wx, wy, cam);
   const hw = cam.width / 2;
@@ -84,52 +88,42 @@ function hitTestCameraHandle(wx: number, wy: number, cam: ProjectState["camera"]
   return insideOuter && outsideInner;
 }
 
-/** Returns true if the active animation has ANY keyframe for this bone */
-function boneHasTimeline(state: ProjectState, boneId: string): boolean {
-  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
-  if (!anim) return false;
-  return anim.boneTimelines.some(t => t.boneId === boneId && t.keys.length > 0);
-}
-
-/** Get the current interpolated transform for one bone */
-function getDisplayedBone(state: ProjectState, boneId: string): Bone | undefined {
-  const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
-  if (!anim || anim.boneTimelines.length === 0) return state.entity.bones.find(b => b.id === boneId);
-  const displayed = getInterpolatedBones(state.entity.bones, anim, state.currentFrame);
-  return displayed.find(b => b.id === boneId);
-}
-
 export default function Viewport({ state, dispatch }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [imageTick, setImageTick] = useState(0);
   const drag = useRef<DragState>({
-    active: false, type: "move", boneId: null, ikParentId: null,
+    active: false, type: "move", boneId: null, slotId: null, ikParentId: null,
     startX: 0, startY: 0, startWorldX: 0, startWorldY: 0,
     startBoneX: 0, startBoneY: 0, startBoneRot: 0,
     startBoneLen: 50, startBoneScaleX: 1, startBoneScaleY: 1, startBoneAlpha: 1,
-    startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
-    useKeyframe: false,
+    startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0, startDist: 1,
+    startSlot: null, useKeyframe: false,
+    scaleFromHandle: false, startHandleX: 0, startHandleY: 0,
   });
   const spaceDown = useRef(false);
 
-  /** Always returns the display (interpolated) bones for rendering */
-  const getDisplayBones = useCallback(() => {
-    const anim = state.entity.animations.find(a => a.id === state.activeAnimationId);
-    if (!anim || anim.boneTimelines.length === 0) return state.entity.bones;
-    return getInterpolatedBones(state.entity.bones, anim, state.currentFrame);
-  }, [state]);
+  const getView = useCallback(() => resolveView(state), [state]);
 
   const render = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const displayBones = getDisplayBones();
-    const wts = computeWorldTransforms(displayBones);
-    drawScene(ctx, canvas.width, canvas.height, state, wts);
-  }, [state, getDisplayBones]);
+    const view = getView();
+    const wts = computeWorldTransforms(view.bones);
+    drawScene(ctx, canvas.width, canvas.height, state, wts, {
+      overlay: true,
+      bones: view.bones,
+      slots: view.slots,
+      camera: view.camera,
+      frame: view.frame,
+      mouth: view.mouth,
+    });
+  }, [state, getView, imageTick]);
 
   useEffect(() => { render(); }, [render]);
+  useEffect(() => subscribeImages(() => setImageTick(tick => tick + 1)), []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -146,34 +140,6 @@ export default function Viewport({ state, dispatch }: Props) {
     return () => ro.disconnect();
   }, [render]);
 
-  /** Dispatch either ADD_KEYFRAME or UPDATE_BONE depending on autoKey mode */
-  const dispatchBoneUpdate = useCallback((
-    boneId: string,
-    transform: Partial<{ x: number; y: number; rotation: number; scaleX: number; scaleY: number; alpha: number; length: number }>,
-    currentFrame: number,
-    displayedBone: Bone
-  ) => {
-    const hasTimeline = boneHasTimeline(state, boneId);
-    const shouldKeyframe = state.autoKey || hasTimeline;
-
-    if (shouldKeyframe) {
-      const frame = Math.round(currentFrame);
-      const fullTransform: BoneTimelineKey["transform"] = {
-        x: displayedBone.x,
-        y: displayedBone.y,
-        rotation: displayedBone.rotation,
-        scaleX: displayedBone.scaleX,
-        scaleY: displayedBone.scaleY,
-        alpha: displayedBone.alpha,
-        length: displayedBone.length,
-        ...transform,
-      };
-      dispatch({ type: "ADD_KEYFRAME", payload: { boneId, frame, transform: fullTransform } });
-    } else {
-      dispatch({ type: "UPDATE_BONE", payload: { id: boneId, ...transform } });
-    }
-  }, [state, dispatch]);
-
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -184,20 +150,20 @@ export default function Viewport({ state, dispatch }: Props) {
         ...drag.current, active: true, type: "pan",
         startX: e.clientX, startY: e.clientY,
         startPanX: state.panX, startPanY: state.panY,
-        boneId: null, ikParentId: null, useKeyframe: false,
+        boneId: null, slotId: null, ikParentId: null, useKeyframe: false, startSlot: null,
       };
       return;
     }
     if (e.button !== 0) return;
 
     const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+    const view = getView();
+    const wts = computeWorldTransforms(view.bones);
 
     if (state.tool === "add_bone") {
       const parentId = state.selectedBoneId || null;
       let localX = world.x, localY = world.y;
       if (parentId) {
-        const displayBones = getDisplayBones();
-        const wts = computeWorldTransforms(displayBones);
         const parentWt = wts[parentId];
         if (parentWt) {
           const dx = world.x - parentWt.x, dy = world.y - parentWt.y;
@@ -211,30 +177,65 @@ export default function Viewport({ state, dispatch }: Props) {
       return;
     }
 
-    // Bone hit test using display bones. Closest bone wins when shapes overlap.
-    const displayBones = getDisplayBones();
-    const wts = computeWorldTransforms(displayBones);
-    let hitBone: string | null = null;
-    let hitDistance = Infinity;
-    for (const bone of displayBones) {
-      const wt = wts[bone.id];
-      if (!wt) continue;
-      const distance = boneHitDistance(world.x, world.y, wt);
-      if (distance !== null && distance < hitDistance) {
-        hitDistance = distance;
-        hitBone = bone.id;
+    const identityWt: WorldTransform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, alpha: 1 };
+    const selectedSlot = state.selectedSlotId ? view.slots.find(slot => slot.id === state.selectedSlotId) : null;
+    if (selectedSlot && (state.tool === "select" || state.tool === "scale")) {
+      const selectedBone = selectedSlot.boneId ? wts[selectedSlot.boneId] : identityWt;
+      const handle = selectedBone ? hitTestSpriteHandle(world.x, world.y, selectedSlot, selectedBone, state.zoom) : null;
+      if (handle && selectedBone) {
+        const origin = spriteWorldOrigin(selectedSlot, selectedBone);
+        drag.current = {
+          ...drag.current, active: true, type: "sprite-scale", boneId: null, slotId: selectedSlot.id, ikParentId: null,
+          startX: e.clientX, startY: e.clientY,
+          startWorldX: world.x, startWorldY: world.y,
+          startBoneX: selectedSlot.x, startBoneY: selectedSlot.y,
+          startBoneRot: selectedSlot.rotation, startBoneLen: 0,
+          startBoneScaleX: selectedSlot.scaleX, startBoneScaleY: selectedSlot.scaleY,
+          startBoneAlpha: selectedSlot.alpha,
+          startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+          startDist: Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y)),
+          startSlot: selectedSlot,
+          useKeyframe: slotHasTimeline(state, selectedSlot.id) || state.autoKey,
+          scaleFromHandle: true, startHandleX: handle.x, startHandleY: handle.y,
+        };
+        return;
       }
     }
 
-    // Camera drag only from the frame border, and only when no bone was hit.
-    if (!hitBone && state.camera.visible && (state.tool === "select" || state.tool === "pan")) {
-      if (hitTestCameraHandle(world.x, world.y, state.camera, state.zoom)) {
+    let hitSlot: SpriteSlot | null = null;
+    const sorted = [...view.slots].sort((a, b) => b.zIndex - a.zIndex);
+    for (const slot of sorted) {
+      const boneWt = slot.boneId ? wts[slot.boneId] : identityWt;
+      if (!boneWt) continue;
+      if (hitTestSprite(world.x, world.y, slot, boneWt)) {
+        hitSlot = slot;
+        break;
+      }
+    }
+
+    let hitBone: string | null = null;
+    let hitDistance = Infinity;
+    if (!hitSlot && state.showBones) {
+      for (const bone of view.bones) {
+        const wt = wts[bone.id];
+        if (!wt) continue;
+        const distance = boneHitDistance(world.x, world.y, wt);
+        if (distance !== null && distance < hitDistance) {
+          hitDistance = distance;
+          hitBone = bone.id;
+        }
+      }
+    }
+
+    if (!hitBone && !hitSlot && view.camera.visible && (state.tool === "select" || state.tool === "pan" || state.tool === "scale" || state.tool === "rotate")) {
+      if (hitTestCameraHandle(world.x, world.y, view.camera, state.zoom)) {
+        dispatch({ type: "SELECT_CAMERA", payload: true });
         drag.current = {
           ...drag.current, active: true, type: "camera",
           startX: e.clientX, startY: e.clientY,
-          startCamX: state.camera.x, startCamY: state.camera.y,
+          startCamX: view.camera.x, startCamY: view.camera.y,
           startWorldX: world.x, startWorldY: world.y,
-          boneId: null, ikParentId: null, useKeyframe: false,
+          boneId: null, slotId: null, ikParentId: null, useKeyframe: false, startSlot: null,
         };
         return;
       }
@@ -243,13 +244,12 @@ export default function Viewport({ state, dispatch }: Props) {
     if (hitBone) {
       dispatch({ type: "SELECT_BONE", payload: hitBone });
       const wt = wts[hitBone];
-      // Use the DISPLAYED bone position as start (critical for keyframe fix)
-      const displayedBone = displayBones.find(b => b.id === hitBone)!;
+      const displayedBone = view.bones.find(b => b.id === hitBone)!;
       if (!wt || !displayedBone) return;
 
       if (state.tool === "ik") {
         drag.current = {
-          ...drag.current, active: true, type: "ik", boneId: hitBone,
+          ...drag.current, active: true, type: "ik", boneId: hitBone, slotId: null,
           ikParentId: displayedBone.parentId,
           startX: e.clientX, startY: e.clientY,
           startWorldX: world.x, startWorldY: world.y,
@@ -257,8 +257,8 @@ export default function Viewport({ state, dispatch }: Props) {
           startBoneRot: displayedBone.rotation, startBoneLen: displayedBone.length,
           startBoneScaleX: displayedBone.scaleX, startBoneScaleY: displayedBone.scaleY,
           startBoneAlpha: displayedBone.alpha,
-          startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
-          useKeyframe: false,
+          startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0, startDist: 1,
+          startSlot: null, useKeyframe: false,
         };
         return;
       }
@@ -266,25 +266,47 @@ export default function Viewport({ state, dispatch }: Props) {
       const rotHandleX = wt.x + Math.cos(degToRad(wt.rotation)) * (wt.length || 50);
       const rotHandleY = wt.y + Math.sin(degToRad(wt.rotation)) * (wt.length || 50);
       const isRotHandle = Math.hypot(world.x - rotHandleX, world.y - rotHandleY) < 15 / state.zoom;
+      const type: DragType = state.tool === "scale" ? "scale" : (state.tool === "rotate" || isRotHandle) ? "rotate" : "move";
 
       drag.current = {
-        ...drag.current, active: true,
-        type: (state.tool === "rotate" || isRotHandle) ? "rotate" : "move",
-        boneId: hitBone,
-        ikParentId: null,
+        ...drag.current, active: true, type, boneId: hitBone, slotId: null, ikParentId: null,
         startX: e.clientX, startY: e.clientY,
         startWorldX: world.x, startWorldY: world.y,
-        // Store from the DISPLAYED bone, not the base bone
         startBoneX: displayedBone.x, startBoneY: displayedBone.y,
         startBoneRot: displayedBone.rotation, startBoneLen: displayedBone.length,
         startBoneScaleX: displayedBone.scaleX, startBoneScaleY: displayedBone.scaleY,
         startBoneAlpha: displayedBone.alpha,
         startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+        startDist: Math.max(8, Math.hypot(world.x - wt.x, world.y - wt.y)),
+        startSlot: null,
         useKeyframe: boneHasTimeline(state, hitBone) || state.autoKey,
       };
-    } else {
-      dispatch({ type: "SELECT_BONE", payload: null });
+      return;
     }
+
+    if (hitSlot) {
+      dispatch({ type: "SELECT_SLOT", payload: hitSlot.id });
+      const boneWt = hitSlot.boneId ? wts[hitSlot.boneId] : identityWt;
+      const origin = boneWt ? spriteWorldOrigin(hitSlot, boneWt) : { x: world.x, y: world.y };
+      const type: DragType = state.tool === "scale" ? "sprite-scale" : state.tool === "rotate" ? "sprite-rotate" : "sprite-move";
+      drag.current = {
+        ...drag.current, active: true, type, boneId: null, slotId: hitSlot.id, ikParentId: null,
+        startX: e.clientX, startY: e.clientY,
+        startWorldX: world.x, startWorldY: world.y,
+        startBoneX: hitSlot.x, startBoneY: hitSlot.y,
+        startBoneRot: hitSlot.rotation, startBoneLen: 0,
+        startBoneScaleX: hitSlot.scaleX, startBoneScaleY: hitSlot.scaleY,
+        startBoneAlpha: hitSlot.alpha,
+        startPanX: 0, startPanY: 0, startCamX: 0, startCamY: 0,
+        startDist: Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y)),
+        startSlot: hitSlot,
+        useKeyframe: slotHasTimeline(state, hitSlot.id) || state.autoKey,
+        scaleFromHandle: false, startHandleX: 0, startHandleY: 0,
+      };
+      return;
+    }
+
+    dispatch({ type: "SELECT_BONE", payload: null });
   };
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -299,49 +321,89 @@ export default function Viewport({ state, dispatch }: Props) {
 
     if (d.type === "camera") {
       const world = screenToWorld(e.clientX, e.clientY, canvas, state);
-      dispatch({ type: "UPDATE_CAMERA", payload: { x: d.startCamX + (world.x - d.startWorldX), y: d.startCamY + (world.y - d.startWorldY) } });
+      const view = getView();
+      dispatch({
+        type: "UPDATE_CAMERA",
+        payload: {
+          x: d.startCamX + (world.x - d.startWorldX),
+          y: d.startCamY + (world.y - d.startWorldY),
+          width: view.camera.width,
+          height: view.camera.height,
+          rotation: view.camera.rotation,
+        },
+      });
+      return;
+    }
+
+    const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+    const view = getView();
+    const wts = computeWorldTransforms(view.bones);
+
+    if (d.slotId && d.startSlot) {
+      const slot = d.startSlot;
+      const identityWt: WorldTransform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, alpha: 1 };
+      const boneWt = slot.boneId ? wts[slot.boneId] : identityWt;
+      if (!boneWt) return;
+
+      if (d.type === "sprite-move") {
+        const worldDx = world.x - d.startWorldX;
+        const worldDy = world.y - d.startWorldY;
+        const rad = -degToRad(boneWt.rotation + slot.rotation);
+        const sx = (boneWt.scaleX * slot.scaleX) || 1;
+        const sy = (boneWt.scaleY * slot.scaleY) || 1;
+        let nx = d.startBoneX + (worldDx * Math.cos(rad) - worldDy * Math.sin(rad)) / sx;
+        let ny = d.startBoneY + (worldDx * Math.sin(rad) + worldDy * Math.cos(rad)) / sy;
+        if (state.snap) { nx = Math.round(nx); ny = Math.round(ny); }
+        applySlotEdit(state, dispatch, d.slotId, { x: nx, y: ny });
+      } else if (d.type === "sprite-rotate") {
+        const origin = spriteWorldOrigin(slot, boneWt);
+        const angleToStart = Math.atan2(d.startWorldY - origin.y, d.startWorldX - origin.x);
+        const angleToCurrent = Math.atan2(world.y - origin.y, world.x - origin.x);
+        let delta = radToDeg(angleToCurrent - angleToStart);
+        if (state.snap) delta = Math.round(delta / 15) * 15;
+        applySlotEdit(state, dispatch, d.slotId, { rotation: d.startBoneRot + delta });
+      } else if (d.type === "sprite-scale") {
+        if (d.scaleFromHandle && d.startSlot) {
+          const local = spritePivotLocal(world.x, world.y, d.startSlot, boneWt);
+          const scaleX = Math.abs(d.startHandleX) < 0.001 ? d.startBoneScaleX : d.startBoneScaleX * (local.x / d.startHandleX);
+          const scaleY = Math.abs(d.startHandleY) < 0.001 ? d.startBoneScaleY : d.startBoneScaleY * (local.y / d.startHandleY);
+          applySlotEdit(state, dispatch, d.slotId, {
+            scaleX: Math.max(0.05, Math.abs(scaleX)),
+            scaleY: Math.max(0.05, Math.abs(scaleY)),
+          });
+        } else {
+          const origin = spriteWorldOrigin(slot, boneWt);
+          const dist = Math.max(8, Math.hypot(world.x - origin.x, world.y - origin.y));
+          const factor = dist / d.startDist;
+          applySlotEdit(state, dispatch, d.slotId, {
+            scaleX: Math.max(0.05, d.startBoneScaleX * factor),
+            scaleY: Math.max(0.05, d.startBoneScaleY * factor),
+          });
+        }
+      }
       return;
     }
 
     if (!d.boneId) return;
-
-    const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+    const displayedBone = view.bones.find(b => b.id === d.boneId);
+    if (!displayedBone) return;
 
     if (d.type === "ik" && d.ikParentId) {
-      const displayBones = getDisplayBones();
-      const wts = computeWorldTransforms(displayBones);
-      const parentDisplayBone = displayBones.find(b => b.id === d.ikParentId);
-      const parentWt = d.ikParentId ? wts[d.ikParentId] : null;
+      const parentDisplayBone = view.bones.find(b => b.id === d.ikParentId);
+      const parentWt = wts[d.ikParentId];
       if (!parentDisplayBone || !parentWt) return;
-
-      const endDisplayBone = displayBones.find(b => b.id === d.boneId);
-      if (!endDisplayBone) return;
-
+      const endDisplayBone = displayedBone;
       const result = solveIK2Bone(parentWt.x, parentWt.y, parentDisplayBone.length || 50, endDisplayBone.length || 50, world.x, world.y);
-
       const grandParentWt = parentDisplayBone.parentId ? wts[parentDisplayBone.parentId] : null;
       const parentLocalRot = grandParentWt ? result.bone1Rotation - grandParentWt.rotation : result.bone1Rotation;
-
-      // Use the same auto-key/keyframe logic for IK
-      const parentDisplayed = displayBones.find(b => b.id === d.ikParentId)!;
-      const endDisplayed = endDisplayBone;
-
-      dispatchBoneUpdate(d.ikParentId, { rotation: parentLocalRot }, state.currentFrame, parentDisplayed);
-      dispatchBoneUpdate(d.boneId, { rotation: result.bone2Rotation }, state.currentFrame, endDisplayed);
+      applyBoneEdit(state, dispatch, d.ikParentId, { rotation: parentLocalRot });
+      applyBoneEdit(state, dispatch, d.boneId, { rotation: result.bone2Rotation });
       return;
     }
-
-    // For move/rotate, use display bones for parent transform
-    const displayBones = getDisplayBones();
-    const wts = computeWorldTransforms(displayBones);
-    const displayedBone = displayBones.find(b => b.id === d.boneId);
-    if (!displayedBone) return;
 
     if (d.type === "move") {
       const worldDx = world.x - d.startWorldX;
       const worldDy = world.y - d.startWorldY;
-
-      // Convert world delta to parent-local delta using DISPLAY parent transform
       let ldx = worldDx, ldy = worldDy;
       if (displayedBone.parentId) {
         const parentWt = wts[displayedBone.parentId];
@@ -351,13 +413,10 @@ export default function Viewport({ state, dispatch }: Props) {
           ldy = (worldDx * Math.sin(rad) + worldDy * Math.cos(rad)) / (parentWt.scaleY || 1);
         }
       }
-
       let nx = d.startBoneX + ldx;
       let ny = d.startBoneY + ldy;
       if (state.snap) { nx = Math.round(nx); ny = Math.round(ny); }
-
-      dispatchBoneUpdate(d.boneId, { x: nx, y: ny }, state.currentFrame, displayedBone);
-
+      applyBoneEdit(state, dispatch, d.boneId, { x: nx, y: ny });
     } else if (d.type === "rotate") {
       const wt = wts[d.boneId];
       if (!wt) return;
@@ -365,9 +424,16 @@ export default function Viewport({ state, dispatch }: Props) {
       const angleToCurrent = Math.atan2(world.y - wt.y, world.x - wt.x);
       let delta = radToDeg(angleToCurrent - angleToStart);
       if (state.snap) delta = Math.round(delta / 15) * 15;
-      const newRot = d.startBoneRot + delta;
-
-      dispatchBoneUpdate(d.boneId, { rotation: newRot }, state.currentFrame, displayedBone);
+      applyBoneEdit(state, dispatch, d.boneId, { rotation: d.startBoneRot + delta });
+    } else if (d.type === "scale") {
+      const wt = wts[d.boneId];
+      if (!wt) return;
+      const dist = Math.max(8, Math.hypot(world.x - wt.x, world.y - wt.y));
+      const factor = dist / d.startDist;
+      applyBoneEdit(state, dispatch, d.boneId, {
+        scaleX: Math.max(0.05, d.startBoneScaleX * factor),
+        scaleY: Math.max(0.05, d.startBoneScaleY * factor),
+      });
     }
   };
 
@@ -394,6 +460,7 @@ export default function Viewport({ state, dispatch }: Props) {
   const cursor =
     state.tool === "pan" || spaceDown.current ? "grab"
     : state.tool === "rotate" ? "crosshair"
+    : state.tool === "scale" ? "nwse-resize"
     : state.tool === "add_bone" ? "cell"
     : state.tool === "ik" ? "crosshair"
     : "default";
@@ -409,6 +476,18 @@ export default function Viewport({ state, dispatch }: Props) {
         onMouseLeave={onMouseUp}
         onWheel={onWheel}
         onContextMenu={e => e.preventDefault()}
+        onDragOver={e => {
+          if ([...e.dataTransfer.types].includes("Files")) e.preventDefault();
+        }}
+        onDrop={e => {
+          const files = [...e.dataTransfer.files];
+          if (files.length === 0) return;
+          e.preventDefault();
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const world = screenToWorld(e.clientX, e.clientY, canvas, state);
+          void importSpriteFiles(files, state, dispatch, { boneId: null, origin: world });
+        }}
         data-testid="viewport-canvas"
       />
       <div className="viewport-overlay">
@@ -416,7 +495,10 @@ export default function Viewport({ state, dispatch }: Props) {
         <span className="frame-badge">Frame {Math.round(state.currentFrame)}</span>
         {state.isPlaying && <span className="playing-badge">PLAYING</span>}
         {state.tool === "ik" && <span className="tool-badge">IK</span>}
+        {state.tool === "scale" && <span className="tool-badge">SCALE</span>}
+        {state.selectedSlotId && <span className="tool-badge">DRAG CORNER TO RESIZE</span>}
         {state.autoKey && <span className="autokey-badge">AUTO-KEY</span>}
+        {!state.showBones && <span className="tool-badge">BONES HIDDEN</span>}
       </div>
     </div>
   );
