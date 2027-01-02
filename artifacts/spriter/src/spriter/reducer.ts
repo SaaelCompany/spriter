@@ -7,9 +7,11 @@ import {
   defaultBackground, defaultCamera, defaultOnionSkin, defaultMouthImages,
   emptyAnimationFields, normalizeAnimation, normalizeProject, normalizeScene, sceneLength,
 } from "./normalize";
-import { cameraTransformOf, getInterpolatedCamera, spriteTransformOf } from "./interpolation";
+import { cameraTransformOf, getInterpolatedBones, getInterpolatedCamera, getInterpolatedSprites, spriteTransformOf } from "./interpolation";
 import { computeWorldTransforms } from "./transforms";
 import { clipAtFrame, resolveView } from "./resolve";
+import { IDENTITY_WT, bindSpriteKey, bindSpritePose, uprightSpriteOnBone } from "./spriteBind";
+import { WorldTransform } from "./types";
 
 function generateId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -210,6 +212,39 @@ function cameraKeyFromState(state: ProjectState, patch: Partial<CameraSettings> 
   return cameraTransformOf({ ...state.camera, ...patch });
 }
 
+function boneWorldAt(state: ProjectState, boneId: string | null, frame: number, anim: Animation | null): WorldTransform {
+  if (!boneId) return IDENTITY_WT;
+  const bones = anim ? getInterpolatedBones(state.entity.bones, anim, frame) : state.entity.bones;
+  return computeWorldTransforms(bones)[boneId] ?? IDENTITY_WT;
+}
+
+function rebindSlot(state: ProjectState, slot: SpriteSlot, nextBoneId: string | null): { slot: SpriteSlot; animations: Animation[] } {
+  if (slot.boneId === nextBoneId) return { slot, animations: state.entity.animations };
+  const view = resolveView(state);
+  const displayed = getInterpolatedSprites(state.entity.spriteSlots, view.anim, view.frame).find(item => item.id === slot.id) ?? slot;
+  const fromBone = boneWorldAt(state, slot.boneId, view.frame, view.anim);
+  const toBone = boneWorldAt(state, nextBoneId, view.frame, view.anim);
+  const rebound = { ...bindSpritePose(displayed, fromBone, toBone), boneId: nextBoneId, name: slot.name, image: slot.image, id: slot.id };
+
+  const animations = state.entity.animations.map(anim => {
+    const timeline = (anim.spriteTimelines ?? []).find(item => item.slotId === slot.id);
+    if (!timeline) return anim;
+    return {
+      ...anim,
+      spriteTimelines: anim.spriteTimelines.map(item => item.slotId !== slot.id ? item : {
+        ...item,
+        keys: item.keys.map(key => bindSpriteKey(
+          key,
+          boneWorldAt(state, slot.boneId, key.time, anim),
+          boneWorldAt(state, nextBoneId, key.time, anim),
+        )),
+      }),
+    };
+  });
+
+  return { slot: rebound, animations };
+}
+
 export function reducer(state: ProjectState, action: Action): ProjectState {
   switch (action.type) {
     case "SET_STATE":
@@ -286,15 +321,20 @@ export function reducer(state: ProjectState, action: Action): ProjectState {
           if (b.parentId && toDelete.has(b.parentId) && !toDelete.has(b.id)) { toDelete.add(b.id); changed = true; }
         }
       }
+      let nextState = state;
+      const spriteSlots = state.entity.spriteSlots.map(slot => {
+        if (!slot.boneId || !toDelete.has(slot.boneId)) return slot;
+        const rebound = rebindSlot(nextState, slot, null);
+        nextState = { ...nextState, entity: { ...nextState.entity, animations: rebound.animations } };
+        return rebound.slot;
+      });
       return {
-        ...state, selectedBoneId: null,
+        ...nextState, selectedBoneId: null,
         entity: {
-          ...state.entity,
-          bones: state.entity.bones.filter(b => !toDelete.has(b.id)),
-          spriteSlots: state.entity.spriteSlots.map(s =>
-            s.boneId && toDelete.has(s.boneId) ? { ...s, boneId: null } : s
-          ),
-          animations: state.entity.animations.map(anim => ({
+          ...nextState.entity,
+          bones: nextState.entity.bones.filter(b => !toDelete.has(b.id)),
+          spriteSlots,
+          animations: nextState.entity.animations.map(anim => ({
             ...anim,
             boneTimelines: anim.boneTimelines.filter(t => !toDelete.has(t.boneId)),
           })),
@@ -331,11 +371,14 @@ export function reducer(state: ProjectState, action: Action): ProjectState {
 
     case "ADD_SLOT": {
       const id = generateId("slot");
+      const view = resolveView(state);
+      const boneWt = boneWorldAt(state, action.payload.boneId, view.frame, view.anim);
+      const upright = action.payload.boneId ? uprightSpriteOnBone(boneWt) : { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 };
       const newSlot: SpriteSlot = {
         id, name: action.payload.name?.trim() || `sprite_${state.entity.spriteSlots.length}`,
         boneId: action.payload.boneId,
         image: action.payload.image ?? null,
-        x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, alpha: 1,
+        ...upright, alpha: 1,
         pivotX: 0.5, pivotY: 0.5, zIndex: state.entity.spriteSlots.length,
       };
       return { ...state, selectedSlotId: id, selectedBoneId: null, selectedCamera: false, entity: { ...state.entity, spriteSlots: [...state.entity.spriteSlots, newSlot] } };
@@ -358,6 +401,20 @@ export function reducer(state: ProjectState, action: Action): ProjectState {
 
     case "UPDATE_SLOT": {
       const { id, ...updates } = action.payload;
+      const slot = state.entity.spriteSlots.find(item => item.id === id);
+      if (!slot) return state;
+      if (updates.boneId !== undefined && updates.boneId !== slot.boneId) {
+        const rebound = rebindSlot(state, slot, updates.boneId);
+        const { boneId: _boneId, ...rest } = updates;
+        return {
+          ...state,
+          entity: {
+            ...state.entity,
+            spriteSlots: state.entity.spriteSlots.map(item => item.id === id ? { ...rebound.slot, ...rest } : item),
+            animations: rebound.animations,
+          },
+        };
+      }
       return { ...state, entity: { ...state.entity, spriteSlots: state.entity.spriteSlots.map(s => s.id === id ? { ...s, ...updates } : s) } };
     }
 
